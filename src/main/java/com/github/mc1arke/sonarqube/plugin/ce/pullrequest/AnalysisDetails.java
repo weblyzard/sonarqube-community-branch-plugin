@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Michael Clarke
+ * Copyright (C) 2020-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,33 +19,24 @@
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest;
 
 
+import java.util.Date;
+import java.util.List;
+import java.util.Optional;
+
 import org.sonar.api.ce.posttask.Analysis;
 import org.sonar.api.ce.posttask.PostProjectAnalysisTask;
 import org.sonar.api.ce.posttask.Project;
 import org.sonar.api.ce.posttask.QualityGate;
-import org.sonar.api.issue.Issue;
+import org.sonar.api.issue.IssueStatus;
 import org.sonar.ce.task.projectanalysis.component.Component;
 
-import java.util.Date;
-import java.util.List;
-import java.util.Optional;
-import java.util.stream.Collectors;
-
 public class AnalysisDetails {
-
-    private static final List<String> OPEN_ISSUE_STATUSES =
-            Issue.STATUSES.stream().filter(s -> !Issue.STATUS_CLOSED.equals(s) && !Issue.STATUS_RESOLVED.equals(s))
-                    .collect(Collectors.toList());
 
     private final String pullRequestId;
     private final String commitId;
     private final List<PostAnalysisIssueVisitor.ComponentIssue> issues;
     private final QualityGate qualityGate;
     private final PostProjectAnalysisTask.ProjectAnalysis projectAnalysis;
-
-    public static boolean isOpenIssue(PostAnalysisIssueVisitor.ComponentIssue issue) {
-        return OPEN_ISSUE_STATUSES.contains(issue.getIssue().getStatus());
-    }
 
     AnalysisDetails(String pullRequestId, String commitId, List<PostAnalysisIssueVisitor.ComponentIssue> issues,
                     QualityGate qualityGate, PostProjectAnalysisTask.ProjectAnalysis projectAnalysis) {
@@ -72,7 +63,7 @@ public class AnalysisDetails {
     public List<QualityGate.Condition> findFailedQualityGateConditions() {
         return qualityGate.getConditions().stream()
                 .filter(c -> c.getStatus() == QualityGate.EvaluationStatus.ERROR)
-                .collect(Collectors.toList());
+                .toList();
     }
 
     public Optional<String> getScannerProperty(String propertyName) {
@@ -100,16 +91,12 @@ public class AnalysisDetails {
     }
 
     public List<PostAnalysisIssueVisitor.ComponentIssue> getScmReportableIssues() {
-        return getScmReportableIssues(false);
-    }
-
-    public List<PostAnalysisIssueVisitor.ComponentIssue> getScmReportableIssues(boolean includeNotOpen) {
         return getIssues().stream()
                 .filter(i -> i.getComponent().getReportAttributes().getScmPath().isPresent())
                 .filter(i -> i.getComponent().getType() == Component.Type.FILE)
-                .filter(i -> i.getIssue().resolution() == null)
-                .filter(i -> includeNotOpen || OPEN_ISSUE_STATUSES.contains(i.getIssue().status()))
-                .collect(Collectors.toList());
+                .filter(i -> i.getIssue().resolution().isEmpty())
+                .filter(i -> i.getIssue().issueStatus() == IssueStatus.OPEN)
+                .toList();
     }
 
     public Optional<QualityGate.Condition> findQualityGateCondition(String metricKey) {

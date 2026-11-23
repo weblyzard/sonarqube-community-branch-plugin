@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Markus Heberling, Michael Clarke
+ * Copyright (C) 2020-2026 Markus Heberling, Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -45,7 +45,6 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecorator<GitlabClient, MergeRequest, User, Discussion, Note> {
 
@@ -65,6 +64,11 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
     @Override
     public List<ALM> alm() {
         return Collections.singletonList(ALM.GITLAB);
+    }
+
+    @Override
+    protected boolean isInlineCommentsEnabled(ProjectAlmSettingDto projectAlmSettingDto) {
+        return true;
     }
 
     @Override
@@ -109,7 +113,7 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
         try {
             return gitlabClient.getMergeRequestCommits(mergeRequest.getTargetProjectId(), mergeRequest.getIid()).stream()
                     .map(Commit::getId)
-                    .collect(Collectors.toList());
+                    .toList();
         } catch (IOException ex) {
             throw new IllegalStateException("Could not retrieve commit details for Merge Request", ex);
         }
@@ -117,17 +121,18 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
 
     @Override
     protected void submitPipelineStatus(GitlabClient gitlabClient, MergeRequest mergeRequest, AnalysisDetails analysis,
-                                        AnalysisSummary analysisSummary) {
+                                        AnalysisSummary analysisSummary, ProjectAlmSettingDto projectAlmSettingDto) {
         Long pipelineId = analysis.getScannerProperty(PULLREQUEST_GITLAB_PIPELINE_ID)
                 .map(Long::parseLong)
                 .orElse(null);
 
         try {
-            PipelineStatus pipelineStatus = new PipelineStatus("SonarQube",
-                    "SonarQube Status",
+            boolean isMonorepo = Boolean.TRUE.equals(projectAlmSettingDto.getMonorepo());
+            PipelineStatus pipelineStatus = new PipelineStatus("SonarQube" + (isMonorepo ? " - " + analysis.getAnalysisProjectKey() : ""),
+                    "SonarQube Status" + (isMonorepo ? " - " + analysis.getAnalysisProjectName() : ""),
                     analysis.getQualityGateStatus() == QualityGate.Status.OK ? PipelineStatus.State.SUCCESS : PipelineStatus.State.FAILED,
                     analysisSummary.getDashboardUrl(),
-                    analysisSummary.getNewCoverage(),
+                    analysisSummary.getTotalCoverage(),
                     pipelineId);
 
             gitlabClient.setMergeRequestPipelineStatus(mergeRequest.getTargetProjectId(), analysis.getCommitSha(), pipelineStatus);
@@ -138,7 +143,7 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
 
     @Override
     protected void submitCommitNoteForIssue(GitlabClient client, MergeRequest mergeRequest, PostAnalysisIssueVisitor.ComponentIssue issue, String path, AnalysisDetails analysis, AnalysisIssueSummary analysisIssueSummary) {
-        Integer line = Optional.ofNullable(issue.getIssue().getLine()).orElseThrow(() -> new IllegalStateException("No line is associated with this issue"));
+        Integer line = issue.getIssue().getLine().orElseThrow(() -> new IllegalStateException("No line is associated with this issue"));
 
         try {
             client.addMergeRequestDiscussion(mergeRequest.getTargetProjectId(), mergeRequest.getIid(),
@@ -152,13 +157,6 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
         } catch (IOException ex) {
             throw new IllegalStateException("Could not submit commit comment to Gitlab", ex);
         }
-    }
-
-    @Override
-    protected void updateCommitNoteForIssue(GitlabClient client, MergeRequest mergeRequest, Discussion discussion,
-            Note note, PostAnalysisIssueVisitor.ComponentIssue issue, AnalysisDetails analysis, AnalysisIssueSummary analysisIssueSummary) {
-        String issueSummary = analysisIssueSummary.format(formatterFactory);
-        updateNoteInDiscussion(client, discussion, note, mergeRequest, issueSummary);
     }
 
     @Override
@@ -223,26 +221,6 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
     }
 
     @Override
-    protected void updateNoteInDiscussion(GitlabClient client, Discussion discussion, Note note,
-            MergeRequest pullRequest, String newNoteContent) {
-        try {
-            client.updateMergeRequestDiscussionNote(pullRequest.getTargetProjectId(), pullRequest.getIid(),
-                    discussion.getId(), note.getId(), newNoteContent);
-        } catch (IOException ex) {
-            throw new IllegalStateException("Could not add note to Merge Request discussion", ex);
-        }
-    }
-
-    @Override
-    protected void deleteDiscussionNote(GitlabClient client, Discussion discussion, MergeRequest pullRequest, Note note) {
-        try {
-            client.deleteMergeRequestDiscussionNote(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId(), note.getId());
-        } catch (IOException ex) {
-            throw new IllegalStateException("Could not delete note from Merge Request discussion", ex);
-        }
-    }
-
-    @Override
     protected void resolveDiscussion(GitlabClient client, Discussion discussion, MergeRequest pullRequest) {
         try {
             client.resolveMergeRequestDiscussion(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId());
@@ -252,11 +230,13 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
     }
 
     @Override
-    protected void unresolveDiscussion(GitlabClient client, Discussion discussion, MergeRequest pullRequest) {
+    protected void deleteDiscussion(GitlabClient client, Discussion discussion, MergeRequest pullRequest, List<Note> notesForDiscussion) {
         try {
-            client.unresolveMergeRequestDiscussion(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId());
+            for (Note note : notesForDiscussion) {
+                client.deleteMergeRequestDiscussionNote(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId(), note.getId());
+            }
         } catch (IOException ex) {
-            throw new IllegalStateException("Could not resolve Merge Request discussion", ex);
+            throw new IllegalStateException("Could not delete Merge Request discussion", ex);
         }
     }
 

@@ -1,9 +1,10 @@
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=mc1arke_sonarqube-community-branch-plugin&metric=alert_status)](https://sonarcloud.io/dashboard?id=mc1arke_sonarqube-community-branch-plugin)
-[![Build Status](https://img.shields.io/github/workflow/status/mc1arke/sonarqube-community-branch-plugin/build?label=build&logo=github)](https://github.com/mc1arke/sonarqube-community-branch-plugin?workflow=build)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/mc1arke/sonarqube-community-branch-plugin/.github/workflows/build.yml?branch=master&logo=github)](https://github.com/mc1arke/sonarqube-community-branch-plugin?workflow=build)
 
-# Sonarqube Community Branch Plugin
+# SonarQube Community Branch Plugin
 
-A plugin for SonarQube to allow branch analysis in the Community version.
+A plugin for SonarQube to allow branch analysis and pull request decoration in the
+Community version.
 
 # Support
 
@@ -19,95 +20,102 @@ SonarQube branch features being untested.
 
 # Compatibility
 
-Use the following table to find the correct plugin version for each SonarQube version
-
-SonarQube Version | Plugin Version
-------------------|---------------
-9.1+              | 1.12.0
-9.0               | 1.9.0
-8.9               | 1.8.2
-8.7 - 8.8         | 1.7.0
-8.5 - 8.6         | 1.6.0
-8.2 - 8.4         | 1.5.0
-8.1               | 1.4.0
-7.8 - 8.0         | 1.3.2
-7.4 - 7.7         | 1.0.2
+The plugin major and minor versions match the SonarQube version it is compatible with,
+e.g. `25.4.0` of the plugin is compatible with SonarQube 25.4.x. Any older plugin
+version is not guaranteed to work, nor are newer SonarQube versions guaranteed to work
+with previous plugin versions.
 
 # Features
 
 The plugin is intended to support the
-[features and parameters from the SonarQube documentation](https://docs.sonarqube.org/latest/branches/overview/).
+features and parameters from the SonarQube [branch](https://docs.sonarsource.com/sonarqube-server/discovering/code-analysis/branch-analysis)
+and [pull request](https://docs.sonarsource.com/sonarqube-server/discovering/code-analysis/pull-request-analysis) documentation.
 
 # Installation
 
 ## Manual Install
 
-__Please ensure you follow the installation instructions for the version of the plugin you're installing by looking at
-the README on the relevant release tag.__
+**Please ensure you follow the installation instructions for the version of the plugin you're installing by looking at
+the README on the relevant release tag.**
 
 Either build the project
-or [download a compatible release version of the plugin JAR](https://github.com/mc1arke/sonarqube-community-branch-plugin/releases)
+or [download a compatible release version of the plugin JAR and associated sonarqube-webapp.zip](https://github.com/mc1arke/sonarqube-community-branch-plugin/releases)
 .
 
 1. Copy the plugin JAR file to the `extensions/plugins/` directory of your SonarQube instance
 2. Add `-javaagent:./extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=web` to
-   the `sonar.web.javaAdditionalOpts` property in your Sonarqube installation's `conf/sonar.properties` file,
+   the `sonar.web.javaAdditionalOpts` property in your SonarQube installation's `conf/sonar.properties` file,
    e.g. `sonar.web.javaAdditionalOpts=-javaagent:./extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=web`
    where ${version} is the version of the plugin being worked with. e.g `1.8.0`
 3. Add `-javaagent:./extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=ce` to
-   the `sonar.ce.javaAdditionalOpts` property in your Sonarqube installation's `conf/sonar.properties` file,
+   the `sonar.ce.javaAdditionalOpts` property in your SonarQube installation's `conf/sonar.properties` file,
    e.g. `sonar.ce.javaAdditionalOpts=-javaagent:./extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=ce`
-4. Start Sonarqube, and accept the warning about using third-party plugins
+4. Replace the contents of the `web` directory in your SonarQube installation with the contents of the sonarqube-webapp zip archive
+5. Start SonarQube, and accept the warning about using third-party plugins
 
 ## Docker
 
 The plugin is distributed in
 the [mc1arke/sonarqube-with-community-branch-plugin](https://hub.docker.com/r/mc1arke/sonarqube-with-community-branch-plugin)
-Docker image, with the image versions matching the up-stream Sonarqube image version.
+Docker image, with the image versions matching the up-stream SonarQube image version.
 
-__Note:__ If you're setting the `SONAR_WEB_JAVAADDITIONALOPTS` or `SONAR_CE_JAVAADDITIONALOPTS` environment variables in
+**Note:** If you're setting the `SONAR_WEB_JAVAADDITIONALOPTS` or `SONAR_CE_JAVAADDITIONALOPTS` environment variables in
 your container launch then you'll need to add the `javaagent` configuration to your overrides to match what's in the
 provided Dockerfile.
 
-## Kubernetes with official Helm Chart
+## Docker Compose
 
-When using
-[Sonarqube official Helm Chart](https://github.com/SonarSource/helm-chart-sonarqube/tree/master/charts/sonarqube),
-you need to add the following settings to your helm values, where `${version}` should be replaced with the plugin
-version (e.g. `1.11.0`):
+A `docker-compose.yml` file is provided.
+It uses the env variables available in `.env`.
+
+To use it, clone the repository, create a `.env` with `SONARQUBE_VERSION` defined, and execute `docker compose up`. Note that you need to have `docker compose` installed in your system and added to your PATH.
+
+## Kubernetes with the Official Helm Chart
+
+When using the
+[SonarQube official Helm Chart](https://github.com/SonarSource/helm-chart-sonarqube/tree/master/charts/sonarqube),
+add the following settings to your helm values, where `${version}` should be replaced with the plugin
+version (e.g. `25.4.0`).
 
 ```yaml
+community:
+  enabled: true
+
 plugins:
   install:
     - https://github.com/mc1arke/sonarqube-community-branch-plugin/releases/download/${version}/sonarqube-community-branch-plugin-${version}.jar
-  lib:
-    - sonarqube-community-branch-plugin-${version}.jar
-jvmOpts: "-javaagent:/opt/sonarqube/lib/common/sonarqube-community-branch-plugin-${version}.jar=web"
-jvmCeOpts: "-javaagent:/opt/sonarqube/lib/common/sonarqube-community-branch-plugin-${version}.jar=ce"
+sonarProperties:
+  sonar.web.javaAdditionalOpts: "-javaagent:/opt/sonarqube/extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=web"
+  sonar.ce.javaAdditionalOpts: "-javaagent:/opt/sonarqube/extensions/plugins/sonarqube-community-branch-plugin-${version}.jar=ce"
+
+extraVolumes:
+  - name: webapp
+    emptyDir:
+      sizeLimit: 50Mi
+extraVolumeMounts:
+  - name: webapp
+    mountPath: /opt/sonarqube/web
+extraInitContainers:
+  - name: download-webapp
+    image: busybox:1.37
+    volumeMounts:
+      - name: webapp
+        mountPath: /web
+    command:
+      - sh
+      - -c
+      - wget -O /tmp/sonarqube-webapp.zip https://github.com/mc1arke/sonarqube-community-branch-plugin/releases/download/${version}/sonarqube-webapp.zip &&
+        unzip -o /tmp/sonarqube-webapp.zip -d /web &&
+        chmod -R 755 /web &&
+        chown -R 1000:0 /web &&
+        rm -f /tmp/sonarqube-webapp.zip
 ```
-
-### Issues with file path  with persistency
-
-If you set `persistence.enabled=true` on SonarQube chart, the plugin might be copied to this path:
-
-```
-/opt/sonarqube/lib/common/sonarqube-community-branch-plugin-${version}.jar/sonarqube-community-branch-plugin-${version}.jar
-```
-
-instead of this:
-
-```
-/opt/sonarqube/lib/common/sonarqube-community-branch-plugin-${version}.jar
-```
-
-As a workaround either change the paths in the config above, or exec into the container and move file up the directory
-to match the config.
 
 # Configuration
 
 ## Global configuration
 
-Make sure `sonar.core.serverBaseURL` in SonarQube [/admin/settings](http://localhost:9000/admin/settings) is properly
+Make sure `sonar.core.serverBaseURL` in SonarQube [/admin/settings](https://docs.sonarsource.com/sonarqube-server/instance-administration/server-base-url) is properly
 set in order to for the links in the comment to work.
 
 Set all other properties that you can define globally for all of your projects.
@@ -125,7 +133,7 @@ parameters. Otherwise, the analysis needs the following setting:
 ### Run analysis of the PR branch
 
 Carefully read the official SonarQube guide
-for [pull request decoration](https://docs.sonarqube.org/latest/analysis/pull-request/)
+for [pull request decoration](https://docs.sonarsource.com/sonarqube-server/discovering/code-analysis/pull-request-analysis#decoration)
 
 In there you'll find the following properties that need to be set, unless your CI support auto-configuration.
 
@@ -138,6 +146,22 @@ sonar.pullrequest.base = target_branch_name (e.g master)
 :warning: There must not be any `sonar.branch` properties like `sonar.branch.name` arguments set when you analyze a
 pull-request. These properties indicate to sonar that a branch is being analyzed rather than a pull-request so no
 pull-request decoration will be executed.
+
+If you are scanning a GitHub pull request, you will also need to set the `sonar.scm.revision` argument.
+
+For example, using the official [SonarQube Scan](https://github.com/marketplace/actions/official-sonarqube-scan)
+on GitHub Actions:
+
+```yaml
+- name: SonarQube Scan
+  uses: sonarsource/sonarqube-scan-action@<action version>
+  with:
+    args: >
+      -Dsonar.scm.revision=${{ github.event.pull_request.head.sha }}
+  env:
+    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+```
 
 ## Serving images for PR decoration
 
@@ -153,5 +177,8 @@ download the files from this location and host them themself.
 
 # Building the plugin from source
 
-If you want to try and test the current branch or build it for your development execute `./gradlew clean build`
-inside of the project directory. This will put the built jar under `libs/sonarqube-community-branch-plugin*.jar`
+Run the following command to build and run a container with the plugin and modified frontend code:
+
+```bash
+docker compose up --build
+```

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2022 Michael Clarke
+ * Copyright (C) 2019-2024 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -92,12 +92,11 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
 
     @Override
     public Formatter<Text> textFormatter() {
-        return node -> {
-            String formattedText = htmlEscaper().escape(node.getContent());
-            if (!node.allowLeadingTrailingWhitespace()) {
-                formattedText = formattedText.trim();
-            }
-            return formattedText;
-        };
+        return node -> htmlEscaper().escape(node.getContent());
+    }
+
+    @Override
+    public Formatter<Bold> boldFormatter() {
+        return node -> String.format("**%s**", childContents(node));
     }
 }

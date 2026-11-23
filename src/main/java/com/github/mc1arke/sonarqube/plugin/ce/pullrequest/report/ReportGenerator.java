@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022 Michael Clarke
+ * Copyright (C) 2022-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,50 +18,43 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report;
 
-import com.github.mc1arke.sonarqube.plugin.CommunityBranchPlugin;
-import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.AnalysisDetails;
-import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.PostAnalysisIssueVisitor;
-import org.sonar.api.ce.posttask.QualityGate;
-import org.sonar.api.config.Configuration;
-import org.sonar.api.issue.Issue;
-import org.sonar.api.measures.CoreMetrics;
-import org.sonar.api.measures.Metric;
-import org.sonar.api.platform.Server;
-import org.sonar.api.rules.RuleType;
-import org.sonar.ce.task.projectanalysis.component.TreeRootHolder;
-import org.sonar.ce.task.projectanalysis.measure.Measure;
-import org.sonar.ce.task.projectanalysis.measure.MeasureRepository;
-import org.sonar.ce.task.projectanalysis.metric.MetricRepository;
-import org.sonar.server.measure.Rating;
-
 import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
+
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.AnalysisSummary.UrlIconMetric;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.sonar.api.ce.posttask.QualityGate;
+import org.sonar.api.config.Configuration;
+import org.sonar.api.issue.IssueStatus;
+import org.sonar.api.issue.impact.SoftwareQuality;
+import org.sonar.api.measures.CoreMetrics;
+import org.sonar.api.measures.Metric;
+import org.sonar.api.platform.Server;
+import org.sonar.ce.task.projectanalysis.component.TreeRootHolder;
+import org.sonar.ce.task.projectanalysis.measure.Measure;
+import org.sonar.ce.task.projectanalysis.measure.MeasureRepository;
+import org.sonar.ce.task.projectanalysis.metric.MetricRepository;
+import org.sonar.server.measure.Rating;
+
+import com.github.mc1arke.sonarqube.plugin.CommunityBranchPlugin;
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.AnalysisDetails;
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.PostAnalysisIssueVisitor;
+import org.sonar.server.metric.StandardToMQRMetrics;
 
 public class ReportGenerator {
 
-    private static final List<String> CLOSED_ISSUE_STATUS = Arrays.asList(Issue.STATUS_CLOSED, Issue.STATUS_RESOLVED);
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReportGenerator.class);
 
-    private static final List<BigDecimal> COVERAGE_LEVELS = List.of(BigDecimal.valueOf(100),
-                    BigDecimal.valueOf(90),
-                    BigDecimal.valueOf(60),
-                    BigDecimal.valueOf(50),
-                    BigDecimal.valueOf(40),
-                    BigDecimal.valueOf(25));
-
-    private static final List<DuplicationMapping> DUPLICATION_LEVELS = List.of(new DuplicationMapping(BigDecimal.valueOf(3), "3"),
-                    new DuplicationMapping(BigDecimal.valueOf(5), "5"),
-                    new DuplicationMapping(BigDecimal.TEN, "10"),
-                    new DuplicationMapping(BigDecimal.valueOf(20), "20"));
+    private static final String NO_DATA_IMAGE_PATH = "common/no-data-16px.png";
+    private static final String PASSED_IMAGE_PATH = "common/passed-16px.png";
 
     private final Server server;
     private final Configuration configuration;
@@ -80,19 +73,9 @@ public class ReportGenerator {
     public AnalysisIssueSummary createAnalysisIssueSummary(PostAnalysisIssueVisitor.ComponentIssue componentIssue, AnalysisDetails analysisDetails) {
         final PostAnalysisIssueVisitor.LightIssue issue = componentIssue.getIssue();
 
-        String baseImageUrl = getBaseImageUrl();
-
         return AnalysisIssueSummary.builder()
-                .withEffortInMinutes(issue.effortInMinutes())
-                .withIssueKey(issue.key())
                 .withIssueUrl(getIssueUrl(issue, analysisDetails))
-                .withMessage(issue.getMessage())
-                .withProjectKey(analysisDetails.getAnalysisProjectKey())
-                .withResolution(issue.resolution())
-                .withSeverity(issue.severity())
-                .withSeverityImageUrl(String.format("%s/checks/Severity/%s-text.svg?sanitize=true", baseImageUrl, issue.severity().toLowerCase()))
-                .withType(issue.type().name())
-                .withTypeImageUrl(String.format("%s/checks/IssueType/%s-text.svg?sanitize=true", baseImageUrl, issue.type().name().toLowerCase()))
+                .withMessage(issue.getMessage().orElse(null))
                 .build();
     }
 
@@ -119,8 +102,13 @@ public class ReportGenerator {
                 .map(BigDecimal::valueOf)
                 .orElse(null);
 
-        Map<RuleType, Long> issueCounts = countRuleByType(analysisDetails.getIssues());
-        long issueTotal = issueCounts.values().stream().mapToLong(l -> l).sum();
+        int fixedIssues = findMeasure(CoreMetrics.PULL_REQUEST_FIXED_ISSUES_KEY)
+            .map(Measure::getIntValue)
+            .orElse(0);
+        long newIssues = analysisDetails.getIssues().stream().filter(i -> i.getIssue().issueStatus() == IssueStatus.OPEN).count();
+        int acceptedIssues = findMeasure(CoreMetrics.ACCEPTED_ISSUES_KEY)
+            .map(Measure::getIntValue)
+            .orElse(0);
 
         List<QualityGate.Condition> failedConditions = analysisDetails.findFailedQualityGateConditions();
 
@@ -129,39 +117,50 @@ public class ReportGenerator {
         return AnalysisSummary.builder()
                 .withProjectKey(analysisDetails.getAnalysisProjectKey())
                 .withSummaryImageUrl(baseImageUrl + "/common/icon.png")
-                .withBugCount(issueCounts.get(RuleType.BUG))
-                .withBugImageUrl(baseImageUrl + "/common/bug.svg?sanitize=true")
-                .withCodeSmellCount(issueCounts.get(RuleType.CODE_SMELL))
-                .withCodeSmellImageUrl(baseImageUrl + "/common/code_smell.svg?sanitize=true")
-                .withCoverage(coverage)
+                .withCoverage(new AnalysisSummary.UrlIconMetric<>(getComponentMeasuresUrlForCodeMetrics(analysisDetails, CoreMetrics.NEW_COVERAGE_KEY), baseImageUrl + "/" + (newCoverage == null ? NO_DATA_IMAGE_PATH : PASSED_IMAGE_PATH), coverage))
                 .withNewCoverage(newCoverage)
-                .withCoverageImageUrl(createCoverageImage(newCoverage, baseImageUrl))
+                .withTotalCoverage(coverage)
                 .withDashboardUrl(getDashboardUrl(analysisDetails))
-                .withDuplications(duplications)
-                .withDuplicationsImageUrl(createDuplicateImage(newDuplications, baseImageUrl))
+                .withDuplications(new AnalysisSummary.UrlIconMetric<>(getComponentMeasuresUrlForCodeMetrics(analysisDetails, CoreMetrics.NEW_DUPLICATED_LINES_DENSITY_KEY), baseImageUrl + "/" + (newDuplications == null ? NO_DATA_IMAGE_PATH : PASSED_IMAGE_PATH), duplications))
                 .withNewDuplications(newDuplications)
                 .withFailedQualityGateConditions(failedConditions.stream()
                         .map(ReportGenerator::formatQualityGateCondition)
-                        .collect(Collectors.toList()))
+                        .flatMap(Optional::stream)
+                        .toList())
                 .withStatusDescription(QualityGate.Status.OK == analysisDetails.getQualityGateStatus() ? "Passed" : "Failed")
                 .withStatusImageUrl(QualityGate.Status.OK == analysisDetails.getQualityGateStatus()
-                        ? baseImageUrl + "/checks/QualityGateBadge/passed.svg?sanitize=true"
-                        : baseImageUrl + "/checks/QualityGateBadge/failed.svg?sanitize=true")
-                .withTotalIssueCount(issueTotal)
-                .withVulnerabilityCount(issueCounts.get(RuleType.VULNERABILITY))
-                .withSecurityHotspotCount(issueCounts.get(RuleType.SECURITY_HOTSPOT))
-                .withVulnerabilityImageUrl(baseImageUrl + "/common/vulnerability.svg?sanitize=true")
+                        ? baseImageUrl + "/checks/QualityGateBadge/passed-16px.png"
+                        : baseImageUrl + "/checks/QualityGateBadge/failed-16px.png")
+                .withSecurityHotspots(new UrlIconMetric<>(String.format("%s/security_hotspots?id=%s&pullRequest=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)),
+                    baseImageUrl + "/" + PASSED_IMAGE_PATH,
+                    findMeasure(CoreMetrics.SECURITY_HOTSPOTS_KEY).map(Measure::getIntValue).orElse(0)))
+                .withFixedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&fixedInPullRequest=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/fixed-16px.png", fixedIssues))
+                .withNewIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/" + PASSED_IMAGE_PATH, newIssues))
+                .withAcceptedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&issueStatus=ACCEPTED", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/accepted-16px.png", acceptedIssues))
                 .build();
     }
 
+    private String getComponentMeasuresUrlForCodeMetrics(AnalysisDetails analysisDetails, String codeMetricsKey) {
+        // https://my-server:port/component_measures?id=some-key&metric=new_coverage&pullRequest=341&view=list
+        return server.getPublicRootUrl() +
+                "/component_measures?id=" + URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8) +
+                "&metric=" + codeMetricsKey +
+                "&pullRequest=" + analysisDetails.getPullRequestId() +
+                "&view=list";
+    }
+
     private String getBaseImageUrl() {
-        return configuration.get(CommunityBranchPlugin.IMAGE_URL_BASE)
-                .orElse(server.getPublicRootUrl() + "/static/communityBranchPlugin")
-                .replaceAll("/*$", "");
+        String baseUrl = configuration.get(CommunityBranchPlugin.IMAGE_URL_BASE)
+                .orElse(server.getPublicRootUrl() + "/static/communityBranchPlugin");
+        int end = baseUrl.length();
+        while (end > 0 && baseUrl.charAt(end - 1) == '/') {
+            end--;
+        }
+        return baseUrl.substring(0, end);
     }
 
     private String getIssueUrl(PostAnalysisIssueVisitor.LightIssue issue, AnalysisDetails analysisDetails) {
-        if (issue.type() == RuleType.SECURITY_HOTSPOT) {
+        if (issue.impacts().containsKey(SoftwareQuality.SECURITY)) {
             return String.format("%s/security_hotspots?id=%s&pullRequest=%s&hotspots=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), analysisDetails.getPullRequestId(), issue.key());
         } else {
             return String.format("%s/project/issues?id=%s&pullRequest=%s&issues=%s&open=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), analysisDetails.getPullRequestId(), issue.key(), issue.key());
@@ -176,80 +175,43 @@ public class ReportGenerator {
         return server.getPublicRootUrl() + "/dashboard?id=" + URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8) + "&pullRequest=" + analysisDetails.getPullRequestId();
     }
 
-    private static String createCoverageImage(BigDecimal coverage, String baseImageUrl) {
-        if (null == coverage) {
-            return baseImageUrl + "/checks/CoverageChart/NoCoverageInfo.svg?sanitize=true";
-        }
-        BigDecimal matchedLevel = BigDecimal.ZERO;
-        for (BigDecimal level : COVERAGE_LEVELS) {
-            if (coverage.compareTo(level) >= 0) {
-                matchedLevel = level;
-                break;
+    private static Optional<String> formatQualityGateCondition(QualityGate.Condition condition) {
+        String key = condition.getMetricKey();
+        Optional<Metric<?>> optionalMetric = findMetric(key);
+        if (optionalMetric.isEmpty()) {
+            LOGGER.info("No metric found for key {}, trying to map from MQR to Core equivalent", key);
+            Optional<String> alternativeKey = StandardToMQRMetrics.getEquivalentMetric(key);
+            if (alternativeKey.isPresent()) {
+                String alternative = alternativeKey.get();
+                LOGGER.info("Found alternative metric {} for key {}", alternative, key);
+                optionalMetric = findMetric(alternative);
             }
         }
-        return baseImageUrl + "/checks/CoverageChart/" + matchedLevel + ".svg?sanitize=true";
-    }
-
-    private static String createDuplicateImage(BigDecimal duplications, String baseImageUrl) {
-        if (null == duplications) {
-            return baseImageUrl + "/checks/Duplications/NoDuplicationInfo.svg?sanitize=true";
+        if (optionalMetric.isEmpty()) {
+            LOGGER.warn("No alternative metric found for key {}", key);
+            return Optional.empty();
         }
-        String matchedLevel = "20plus";
-        for (DuplicationMapping level : DUPLICATION_LEVELS) {
-            if (level.getDuplicationLevel().compareTo(duplications) >= 0) {
-                matchedLevel = level.getImageName();
-                break;
-            }
-        }
-        return baseImageUrl + "/checks/Duplications/" + matchedLevel + ".svg?sanitize=true";
-    }
-
-    private static String formatQualityGateCondition(QualityGate.Condition condition) {
-        Metric<?> metric = CoreMetrics.getMetric(condition.getMetricKey());
+        Metric<?> metric = optionalMetric.get();
         if (metric.getType() == Metric.ValueType.RATING) {
-            return String
+            return Optional.of(String
                     .format("%s %s (%s %s)", Rating.valueOf(Integer.parseInt(condition.getValue())), metric.getName(),
                             condition.getOperator() == QualityGate.Operator.GREATER_THAN ? "is worse than" :
-                                    "is better than", Rating.valueOf(Integer.parseInt(condition.getErrorThreshold())));
+                                    "is better than", Rating.valueOf(Integer.parseInt(condition.getErrorThreshold()))));
         } else if (metric.getType() == Metric.ValueType.PERCENT) {
             NumberFormat numberFormat = new DecimalFormat("#0.00", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
-            return String.format("%s%% %s (%s %s%%)", numberFormat.format(new BigDecimal(condition.getValue())),
+            return Optional.of(String.format("%s%% %s (%s %s%%)", numberFormat.format(new BigDecimal(condition.getValue())),
                     metric.getName(),
                     condition.getOperator() == QualityGate.Operator.GREATER_THAN ? "is greater than" :
-                            "is less than", numberFormat.format(new BigDecimal(condition.getErrorThreshold())));
+                            "is less than", numberFormat.format(new BigDecimal(condition.getErrorThreshold()))));
         } else {
-            return String.format("%s %s (%s %s)", condition.getValue(), metric.getName(),
+            return Optional.of(String.format("%s %s (%s %s)", condition.getValue(), metric.getName(),
                     condition.getOperator() == QualityGate.Operator.GREATER_THAN ? "is greater than" :
-                            "is less than", condition.getErrorThreshold());
+                            "is less than", condition.getErrorThreshold()));
         }
     }
 
-    private static Map<RuleType, Long> countRuleByType(List<PostAnalysisIssueVisitor.ComponentIssue> issues) {
-        return Arrays.stream(RuleType.values()).collect(Collectors.toMap(k -> k,
-                k -> issues.stream()
-                        .map(PostAnalysisIssueVisitor.ComponentIssue::getIssue)
-                        .filter(i -> !CLOSED_ISSUE_STATUS.contains(i.status()))
-                        .filter(i -> k == i.type())
-                        .count()));
-    }
-
-    private static class DuplicationMapping {
-
-        private final BigDecimal duplicationLevel;
-        private final String imageName;
-
-        DuplicationMapping(BigDecimal duplicationLevel, String imageName) {
-            this.duplicationLevel = duplicationLevel;
-            this.imageName = imageName;
-        }
-
-        private BigDecimal getDuplicationLevel() {
-            return duplicationLevel;
-        }
-
-        private String getImageName() {
-            return imageName;
-        }
+    private static Optional<Metric<?>> findMetric(String key) {
+        return CoreMetrics.getMetrics().stream().filter(metric -> metric.getKey().equals(key)).findFirst().map(metric -> (Metric<?>) metric);
     }
 
 }

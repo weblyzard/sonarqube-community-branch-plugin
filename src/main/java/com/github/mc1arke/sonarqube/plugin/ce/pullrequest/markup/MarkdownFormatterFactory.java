@@ -40,13 +40,7 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
 
     @Override
     public Formatter<Image> imageFormatter() {
-        return node -> {
-            String imgTag = String.format("![%s](%s)", node.getAltText(), node.getSource());
-            if (node.suppressLink()) {
-                imgTag = String.format("[%s](: \"%s\")", imgTag, htmlEscaper().escape(node.getAltText()));
-            }
-            return imgTag;
-        };
+        return node -> String.format("![%s](%s)", node.getAltText(), node.getSource());
     }
 
     @Override
@@ -57,21 +51,12 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
     @Override
     public Formatter<List> listFormatter() {
         return node -> {
-            // check valid list style
-            if (node.getStyle() != List.Style.BULLET && node.getStyle() != List.Style.NONE) {
-                throw new IllegalArgumentException("Unknown list type: " + node.getStyle());
-            }
             StringBuilder output = new StringBuilder();
             node.getChildren().forEach(i -> {
-                // "bullet" needs a prefix
                 if (node.getStyle() == List.Style.BULLET) {
-                    output.append("- ");
-                }
-                // output actual item
-                output.append(format(i));
-                // "none" needs a double trailing slash to force a visual linebreak
-                if (node.getStyle() == List.Style.NONE) {
-                    output.append("  ");
+                    output.append("- ").append(format(i));
+                } else {
+                    throw new IllegalArgumentException("Unknown list type: " + node.getStyle());
                 }
                 output.append(System.lineSeparator());
             });

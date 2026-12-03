@@ -251,7 +251,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
                     .onConfigScopes(ConfigScope.PROJECT)
                     .name("Delete resolved issues")
-                    .description("Delete issue discussion threads instead of resolving them (Gitlab only).")
+                    .description("Delete issue discussion threads instead of resolving them (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)
                     .defaultValue(String.valueOf(false))
                     .index(index++)
@@ -287,9 +287,9 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                     .subCategory(SUBCATEGORY_SUMMARY)
                     .onConfigScopes(ConfigScope.PROJECT)
                     .name("Delete summaries")
-                    .description("Delete summary discussion threads instead of resolving them (Gitlab only).")
+                    .description("Delete outdated summary discussion threads instead of resolving them (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)
-                    .defaultValue(String.valueOf(false))
+                    .defaultValue(String.valueOf(true))
                     .index(index++)
                     .build());
 

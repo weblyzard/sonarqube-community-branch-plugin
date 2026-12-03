@@ -148,7 +148,7 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
                                      List<ComponentIssueScmPath> issues,
                                      AnalysisSummary analysisSummary) {
         if (issues.isEmpty()) {
-            submitSummaryNote(client, mergeRequest, analysis, analysisSummary);
+            submitSummaryNoteIfEnabled(client, mergeRequest, analysis, analysisSummary);
             return;
         }
 
@@ -167,7 +167,7 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
             super.submitNewComments(client, mergeRequest, analysis, issues, analysisSummary);
             return;
         }
-        submitSummaryNote(client, mergeRequest, analysis, analysisSummary);
+        submitSummaryNoteIfEnabled(client, mergeRequest, analysis, analysisSummary);
     }
 
     private CommitNote createCommitNote(MergeRequest mergeRequest, PostAnalysisIssueVisitor.ComponentIssue issue,
@@ -255,6 +255,35 @@ public class GitlabMergeRequestDecorator extends DiscussionAwarePullRequestDecor
             client.resolveMergeRequestDiscussion(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId());
         } catch (IOException ex) {
             throw new IllegalStateException("Could not resolve Merge Request discussion", ex);
+        }
+    }
+
+    @Override
+    protected boolean canReopenDiscussions() {
+        return true;
+    }
+
+    @Override
+    protected void reopenDiscussion(GitlabClient client, Discussion discussion, MergeRequest pullRequest) {
+        try {
+            client.unresolveMergeRequestDiscussion(pullRequest.getTargetProjectId(), pullRequest.getIid(), discussion.getId());
+        } catch (IOException ex) {
+            throw new IllegalStateException("Could not reopen Merge Request discussion", ex);
+        }
+    }
+
+    @Override
+    protected void updateCommitNoteForIssue(GitlabClient client, MergeRequest pullRequest, Discussion discussion, Note note,
+                                            AnalysisIssueSummary analysisIssueSummary) {
+        String noteContent = analysisIssueSummary.format(formatterFactory);
+        if (noteContent.equals(note.getBody())) {
+            return;
+        }
+        try {
+            client.updateMergeRequestDiscussionNote(pullRequest.getTargetProjectId(), pullRequest.getIid(),
+                    discussion.getId(), note.getId(), noteContent);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Could not update note in Merge Request discussion", ex);
         }
     }
 

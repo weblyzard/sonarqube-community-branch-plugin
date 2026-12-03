@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sonar.api.ce.posttask.QualityGate;
 import org.sonar.api.issue.IssueStatus;
+import org.sonar.api.issue.impact.Severity;
+import org.sonar.api.issue.impact.SoftwareQuality;
 import org.sonar.ce.task.projectanalysis.component.Component;
 import org.sonar.ce.task.projectanalysis.scm.Changeset;
 import org.sonar.ce.task.projectanalysis.scm.ScmInfo;
@@ -51,6 +54,7 @@ import org.sonar.db.alm.setting.ALM;
 import org.sonar.db.alm.setting.AlmSettingDto;
 import org.sonar.db.alm.setting.ProjectAlmSettingDto;
 
+import com.github.mc1arke.sonarqube.plugin.CommunityBranchPlugin;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.GitlabClient;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.GitlabClientFactory;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.Commit;
@@ -984,5 +988,203 @@ class GitlabMergeRequestDecoratorTest {
         verify(gitlabClient, never()).publishMergeRequestDraftNotes(anyLong(), anyLong());
         verify(gitlabClient).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "new-summary");
         verify(gitlabClient, never()).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "older-summary");
+    }
+
+    @Test
+    void shouldNotSubmitSummaryWhenSummaryDisabled() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_DISABLE_ANALYSIS_SUMMARY)).thenReturn(Optional.of("true"));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient, never()).addMergeRequestDiscussion(anyLong(), anyLong(), any());
+        verify(gitlabClient).setMergeRequestPipelineStatus(eq(PROJECT_ID), any(), any());
+    }
+
+    @Test
+    void shouldNotSubmitSummaryWhenSummaryDisabledAndFindingsArePublishedAsReview() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_DISABLE_ANALYSIS_SUMMARY)).thenReturn(Optional.of("true"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        when(gitlabClient.getMergeRequestDraftNotes(PROJECT_ID, MERGE_REQUEST_IID))
+                .thenReturn(List.of()).thenReturn(List.of(new DraftNote(11)));
+        when(gitlabClient.addMergeRequestDraftNote(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), any())).thenReturn(new DraftNote(11));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).publishMergeRequestDraftNotes(PROJECT_ID, MERGE_REQUEST_IID);
+        verify(gitlabClient, never()).addMergeRequestDiscussion(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void shouldNotSubmitPipelineStatusWhenPipelineStatusDisabled() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_DISABLE_ANALYSIS_PIPELINE_STATUS)).thenReturn(Optional.of("true"));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient, never()).setMergeRequestPipelineStatus(anyLong(), any(), any());
+        verify(gitlabClient).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), any());
+    }
+
+    @Test
+    void shouldNotStartIssueDiscussionsWhenThresholdIsZero() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_ISSUE_DISCUSSION_THRESHOLD)).thenReturn(Optional.of("0"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient, never()).getMergeRequestDraftNotes(anyLong(), anyLong());
+        ArgumentCaptor<MergeRequestNote> captor = ArgumentCaptor.captor();
+        verify(gitlabClient).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), captor.capture());
+        assertThat(captor.getValue()).isNotInstanceOf(CommitNote.class);
+    }
+
+    @Test
+    void shouldOnlyStartDiscussionsForMostSevereIssuesUpToThreshold() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_ISSUE_DISCUSSION_THRESHOLD)).thenReturn(Optional.of("2"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(
+                mockIssue("low", 1, Severity.LOW),
+                mockIssue("blocker", 2, Severity.BLOCKER),
+                mockIssue("info", 3, Severity.INFO),
+                mockIssue("high", 4, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        when(gitlabClient.getMergeRequestDraftNotes(PROJECT_ID, MERGE_REQUEST_IID)).thenReturn(List.of(new DraftNote(99)));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        ArgumentCaptor<MergeRequestNote> captor = ArgumentCaptor.captor();
+        verify(gitlabClient, times(3)).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), captor.capture());
+        assertThat(captor.getAllValues().subList(0, 2))
+                .allSatisfy(note -> assertThat(note).isInstanceOf(CommitNote.class))
+                .extracting(note -> ((CommitNote) note).getNewLine())
+                .containsExactly(2, 4);
+        assertThat(captor.getAllValues().get(2)).isNotInstanceOf(CommitNote.class);
+    }
+
+    @Test
+    void shouldDeleteInsteadOfResolvingDiscussionForFixedIssueWhenConfigured() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_DELETE_RESOLVED_DISCUSSIONS)).thenReturn(Optional.of("true"));
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("fixed-issue"), false, true);
+        Note systemNote = new Note(102, true, mock(), "changed this line", false, false);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note, systemNote))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).deleteMergeRequestDiscussionNote(PROJECT_ID, MERGE_REQUEST_IID, "discussionId", 101);
+        verify(gitlabClient, never()).deleteMergeRequestDiscussionNote(PROJECT_ID, MERGE_REQUEST_IID, "discussionId", 102);
+        verify(gitlabClient, never()).resolveMergeRequestDiscussion(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void shouldResolveDiscussionForFixedIssueByDefault() throws IOException {
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("fixed-issue"), false, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "discussionId");
+        verify(gitlabClient, never()).deleteMergeRequestDiscussionNote(anyLong(), anyLong(), any(), anyLong());
+    }
+
+    @Test
+    void shouldResolveInsteadOfDeletingOutdatedSummaryWhenSummaryDeletionDisabled() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_DELETE_ANALYSIS_SUMMARY)).thenReturn(Optional.of("false"));
+        Note openSummary = new Note(101, false, sonarqubeUser, SUMMARY_NOTE_BODY, false, true);
+        Note resolvedSummary = new Note(102, false, sonarqubeUser, SUMMARY_NOTE_BODY, true, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong())).thenReturn(List.of(
+                new Discussion("open-summary", List.of(openSummary)),
+                new Discussion("resolved-summary", List.of(resolvedSummary))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "open-summary");
+        verify(gitlabClient, never()).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "resolved-summary");
+        verify(gitlabClient, never()).deleteMergeRequestDiscussionNote(anyLong(), anyLong(), any(), anyLong());
+    }
+
+    @Test
+    void shouldReopenResolvedDiscussionForIssueStillOpenWhenConfigured() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_REOPEN_RESOLVED_DISCUSSIONS)).thenReturn(Optional.of("true"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("issueKey1"), true, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).unresolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "discussionId");
+        verify(gitlabClient).updateMergeRequestDiscussionNote(PROJECT_ID, MERGE_REQUEST_IID, "discussionId", 101, "Issue Summary");
+        verify(gitlabClient, never()).getMergeRequestDraftNotes(anyLong(), anyLong());
+        ArgumentCaptor<MergeRequestNote> captor = ArgumentCaptor.captor();
+        verify(gitlabClient).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), captor.capture());
+        assertThat(captor.getValue()).isNotInstanceOf(CommitNote.class);
+    }
+
+    @Test
+    void shouldNotUpdateNoteOfReopenedDiscussionIfContentUnchanged() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_REOPEN_RESOLVED_DISCUSSIONS)).thenReturn(Optional.of("true"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        AnalysisIssueSummary analysisIssueSummary = mock();
+        when(analysisIssueSummary.format(any())).thenReturn(issueNoteBody("issueKey1"));
+        when(reportGenerator.createAnalysisIssueSummary(any(), any())).thenReturn(analysisIssueSummary);
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("issueKey1"), true, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).unresolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "discussionId");
+        verify(gitlabClient, never()).updateMergeRequestDiscussionNote(anyLong(), anyLong(), any(), anyLong(), any());
+    }
+
+    @Test
+    void shouldStartNewDiscussionInsteadOfReopeningResolvedDiscussionByDefault() throws IOException {
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        when(gitlabClient.getMergeRequestDraftNotes(PROJECT_ID, MERGE_REQUEST_IID)).thenReturn(List.of(new DraftNote(99)));
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("issueKey1"), true, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient, never()).unresolveMergeRequestDiscussion(anyLong(), anyLong(), any());
+        ArgumentCaptor<MergeRequestNote> captor = ArgumentCaptor.captor();
+        verify(gitlabClient, times(2)).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), captor.capture());
+        assertThat(captor.getAllValues().getFirst()).isInstanceOf(CommitNote.class);
+    }
+
+    private static final String SUMMARY_NOTE_BODY = "Summary comment" + System.lineSeparator()
+            + "[View in SonarQube](http://host.domain/dashboard?id=" + PROJECT_KEY + "&pullRequest=123)";
+
+    private static String issueNoteBody(String issueKey) {
+        return "Reported issue" + System.lineSeparator()
+                + "[View in SonarQube](http://domain.url/sonar/issue?issues=" + issueKey + "&id=" + PROJECT_KEY + ")";
+    }
+
+    private PostAnalysisIssueVisitor.ComponentIssue mockIssue(String key, int line, Severity severity) {
+        PostAnalysisIssueVisitor.LightIssue lightIssue = mock();
+        when(lightIssue.key()).thenReturn(key);
+        when(lightIssue.issueStatus()).thenReturn(IssueStatus.OPEN);
+        when(lightIssue.getLine()).thenReturn(Optional.of(line));
+        when(lightIssue.impacts()).thenReturn(Map.of(SoftwareQuality.MAINTAINABILITY, severity));
+
+        Component component = mock();
+        PostAnalysisIssueVisitor.ComponentIssue componentIssue = mock();
+        when(componentIssue.getIssue()).thenReturn(lightIssue);
+        when(componentIssue.getComponent()).thenReturn(component);
+        when(componentIssue.getScmPath()).thenReturn(Optional.of("path-to-file"));
+
+        Changeset changeset = mock();
+        when(changeset.getRevision()).thenReturn("DEF");
+        ScmInfo scmInfo = mock();
+        when(scmInfo.hasChangesetForLine(line)).thenReturn(true);
+        when(scmInfo.getChangesetForLine(line)).thenReturn(changeset);
+        when(scmInfoRepository.getScmInfo(component)).thenReturn(Optional.of(scmInfo));
+        return componentIssue;
     }
 }

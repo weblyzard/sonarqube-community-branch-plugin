@@ -23,6 +23,8 @@ import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.AnalysisSummary
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.ReportGenerator;
 import org.apache.http.NameValuePair;
 import org.apache.http.client.utils.URLEncodedUtils;
+import org.sonar.api.issue.impact.Severity;
+import org.sonar.api.issue.impact.SoftwareQuality;
 import org.sonar.ce.task.projectanalysis.scm.Changeset;
 import org.sonar.ce.task.projectanalysis.scm.ScmInfoRepository;
 import org.sonar.db.alm.setting.AlmSettingDto;
@@ -34,7 +36,10 @@ import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +69,8 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
     @Override
     public DecorationResult decorateQualityGateStatus(AnalysisDetails analysis, AlmSettingDto almSettingDto,
                                                       ProjectAlmSettingDto projectAlmSettingDto) {
+        DecorationSettings settings = DecorationSettings.from(analysis);
+
         C client = createClient(almSettingDto, projectAlmSettingDto);
 
         P pullRequest = getPullRequest(client, almSettingDto, projectAlmSettingDto, analysis);
@@ -74,32 +81,42 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
 
             List<PostAnalysisIssueVisitor.ComponentIssue> openSonarqubeIssues = analysis.getScmReportableIssues();
 
-            List<DiscussionNoteProjectIssueIdentifier<D, N>> currentProjectSonarqubeComments = findOpenSonarqubeComments(client,
+            List<DiscussionNoteProjectIssueIdentifier<D, N>> currentProjectSonarqubeComments = findSonarqubeComments(client,
                     pullRequest,
                     user)
                     .stream()
                     .filter(comment -> !projectAlmSettingDto.getMonorepo() || isCommentFromCurrentProject(comment, analysis.getAnalysisProjectKey()))
                     .toList();
 
-            List<String> commentKeysForOpenComments = closeOldDiscussionsAndExtractRemainingKeys(client,
+            List<String> reopenedCommentKeys = settings.reopenResolvedDiscussions() && canReopenDiscussions()
+                    ? reopenResolvedDiscussions(client, pullRequest, analysis, currentProjectSonarqubeComments, openSonarqubeIssues)
+                    : List.of();
+
+            List<String> commentKeysForOpenComments = new ArrayList<>(closeOldDiscussionsAndExtractRemainingKeys(client,
                     user,
-                    currentProjectSonarqubeComments,
+                    currentProjectSonarqubeComments.stream()
+                            .filter(DiscussionNoteProjectIssueIdentifier::open)
+                            .toList(),
                     openSonarqubeIssues,
-                    pullRequest);
+                    pullRequest,
+                    settings));
+            commentKeysForOpenComments.addAll(reopenedCommentKeys);
 
             List<String> commitIds = getCommitIdsForPullRequest(client, pullRequest);
-            uncommentedIssues = findIssuesWithoutComments(openSonarqubeIssues,
+            uncommentedIssues = limitIssueDiscussions(findIssuesWithoutComments(openSonarqubeIssues,
                     commentKeysForOpenComments)
                     .stream()
                     .map(DiscussionAwarePullRequestDecorator::loadScmPathsForIssues)
                     .flatMap(Optional::stream)
                     .filter(issue -> isIssueFromCommitInCurrentRequest(issue.componentIssue(), commitIds, scmInfoRepository))
-                    .toList();
+                    .toList(), settings);
         }
 
         AnalysisSummary analysisSummary = reportGenerator.createAnalysisSummary(analysis);
         submitNewComments(client, pullRequest, analysis, uncommentedIssues, analysisSummary);
-        submitPipelineStatus(client, pullRequest, analysis, analysisSummary, projectAlmSettingDto);
+        if (!settings.disablePipelineStatus()) {
+            submitPipelineStatus(client, pullRequest, analysis, analysisSummary, projectAlmSettingDto);
+        }
 
         DecorationResult.Builder builder = DecorationResult.builder();
         createFrontEndUrl(pullRequest, analysis).ifPresent(builder::withPullRequestUrl);
@@ -111,7 +128,33 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
                                      AnalysisSummary analysisSummary) {
         issues.forEach(issue -> submitCommitNoteForIssue(client, pullRequest, issue.componentIssue(), issue.scmPath(),
                 analysis, createAnalysisIssueSummary(issue.componentIssue(), analysis)));
-        submitSummaryNote(client, pullRequest, analysis, analysisSummary);
+        submitSummaryNoteIfEnabled(client, pullRequest, analysis, analysisSummary);
+    }
+
+    protected void submitSummaryNoteIfEnabled(C client, P pullRequest, AnalysisDetails analysis, AnalysisSummary analysisSummary) {
+        if (!DecorationSettings.from(analysis).disableSummary()) {
+            submitSummaryNote(client, pullRequest, analysis, analysisSummary);
+        }
+    }
+
+    /**
+     * @return whether this decorator can reopen a resolved discussion through {@link #reopenDiscussion(Object, Object, Object)}.
+     */
+    protected boolean canReopenDiscussions() {
+        return false;
+    }
+
+    protected void reopenDiscussion(C client, D discussion, P pullRequest) {
+        throw new UnsupportedOperationException("Reopening discussions is not supported by this decorator");
+    }
+
+    /**
+     * Refreshes the content of an existing issue note, for example after its discussion has been reopened.
+     * The default implementation leaves the note unchanged.
+     */
+    protected void updateCommitNoteForIssue(C client, P pullRequest, D discussion, N note,
+                                            AnalysisIssueSummary analysisIssueSummary) {
+        // not supported by default
     }
 
     protected AnalysisIssueSummary createAnalysisIssueSummary(PostAnalysisIssueVisitor.ComponentIssue issue, AnalysisDetails analysis) {
@@ -178,29 +221,83 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
                 .isPresent();
     }
 
-    private List<DiscussionNoteProjectIssueIdentifier<D, N>> findOpenSonarqubeComments(C client, P pullRequest, U currentUser) {
+    private static List<ComponentIssueScmPath> limitIssueDiscussions(List<ComponentIssueScmPath> issues, DecorationSettings settings) {
+        if (settings.isIssueDiscussionsDisabled()) {
+            return List.of();
+        }
+        if (!settings.isIssueDiscussionsLimited()) {
+            return issues;
+        }
+        return issues.stream()
+                .sorted(Comparator.comparingInt((ComponentIssueScmPath issue) -> highestImpactSeverity(issue.componentIssue())).reversed())
+                .limit(settings.issueDiscussionThreshold())
+                .toList();
+    }
+
+    private static int highestImpactSeverity(PostAnalysisIssueVisitor.ComponentIssue componentIssue) {
+        Map<SoftwareQuality, Severity> impacts = componentIssue.getIssue().impacts();
+        if (impacts == null) {
+            return -1;
+        }
+        return impacts.values().stream()
+                .mapToInt(Severity::ordinal)
+                .max()
+                .orElse(-1);
+    }
+
+    private List<DiscussionNoteProjectIssueIdentifier<D, N>> findSonarqubeComments(C client, P pullRequest, U currentUser) {
         return getDiscussions(client, pullRequest).stream()
-                .map(discussion -> toOpenCommentIdentifier(client, discussion, currentUser))
+                .map(discussion -> toCommentIdentifier(client, discussion, currentUser))
                 .flatMap(Optional::stream)
                 .toList();
     }
 
-    private Optional<DiscussionNoteProjectIssueIdentifier<D, N>> toOpenCommentIdentifier(C client, D discussion, U currentUser) {
+    private Optional<DiscussionNoteProjectIssueIdentifier<D, N>> toCommentIdentifier(C client, D discussion, U currentUser) {
         List<N> comments = getNotesForDiscussion(client, discussion);
         if (comments.isEmpty()) {
             return Optional.empty();
         }
         return Optional.of(comments.getFirst())
                 .filter(note -> isNoteFromCurrentUser(note, currentUser))
-                .filter(note -> !isResolved(client, discussion, comments, currentUser) || isSummaryComment(client, note))
                 .map(note -> new DiscussionNoteProjectIssueIdentifier<>(
-                        discussion, note, parseIssueDetails(client, note).orElse(null)));
+                        discussion, note, parseIssueDetails(client, note).orElse(null),
+                        !isResolved(client, discussion, comments, currentUser) || isSummaryComment(client, note)));
+    }
+
+    /**
+     * Reopens resolved discussions whose issue is still open in SonarQube, instead of starting a new discussion for it.
+     *
+     * @return the keys of the issues whose discussion was reopened
+     */
+    private List<String> reopenResolvedDiscussions(C client, P pullRequest, AnalysisDetails analysis,
+                                                   List<DiscussionNoteProjectIssueIdentifier<D, N>> sonarqubeComments,
+                                                   List<PostAnalysisIssueVisitor.ComponentIssue> openIssues) {
+        Map<String, PostAnalysisIssueVisitor.ComponentIssue> openIssuesByKey = new HashMap<>();
+        openIssues.forEach(issue -> openIssuesByKey.putIfAbsent(issue.getIssue().key(), issue));
+
+        List<String> reopenedKeys = new ArrayList<>();
+        for (DiscussionNoteProjectIssueIdentifier<D, N> comment : sonarqubeComments) {
+            ProjectIssueIdentifier identifier = comment.projectIssueIdentifier();
+            if (comment.open() || identifier == null || reopenedKeys.contains(identifier.issueKey())) {
+                continue;
+            }
+            PostAnalysisIssueVisitor.ComponentIssue issue = openIssuesByKey.get(identifier.issueKey());
+            if (issue == null || !isClosed(comment.discussion(), getNotesForDiscussion(client, comment.discussion()))) {
+                continue;
+            }
+            reopenDiscussion(client, comment.discussion(), pullRequest);
+            updateCommitNoteForIssue(client, pullRequest, comment.discussion(), comment.note(),
+                    createAnalysisIssueSummary(issue, analysis));
+            reopenedKeys.add(identifier.issueKey());
+        }
+        return reopenedKeys;
     }
 
     private List<String> closeOldDiscussionsAndExtractRemainingKeys(C client, U currentUser,
                                                                     List<DiscussionNoteProjectIssueIdentifier<D, N>> openSonarqubeComments,
                                                                     List<PostAnalysisIssueVisitor.ComponentIssue> openIssues,
-                                                                    P pullRequest) {
+                                                                    P pullRequest,
+                                                                    DecorationSettings settings) {
         List<String> openIssueKeys = openIssues.stream()
                 .map(issue -> issue.getIssue().key())
                 .toList();
@@ -216,9 +313,9 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
 
             String issueKey = noteIdentifier.issueKey();
             if (DECORATOR_SUMMARY_COMMENT.equals(issueKey)) {
-                deleteOrPlaceFinalCommentOnDiscussion(client, currentUser, discussion, pullRequest);
+                deleteOrPlaceFinalCommentOnDiscussion(client, currentUser, discussion, pullRequest, settings.deleteSummary());
             } else if (!openIssueKeys.contains(issueKey)) {
-                resolveOrPlaceFinalCommentOnDiscussion(client, currentUser, discussion, pullRequest);
+                resolveOrPlaceFinalCommentOnDiscussion(client, currentUser, discussion, pullRequest, settings.deleteResolvedDiscussions());
             } else {
                 remainingCommentKeys.add(issueKey);
             }
@@ -240,18 +337,25 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
                 .orElse(false);
     }
 
-    private void resolveOrPlaceFinalCommentOnDiscussion(C client, U currentUser, D discussion, P pullRequest) {
-        if (getNotesForDiscussion(client, discussion).stream()
+    private void resolveOrPlaceFinalCommentOnDiscussion(C client, U currentUser, D discussion, P pullRequest,
+                                                        boolean deleteResolvedDiscussion) {
+        List<N> notesForDiscussion = getNotesForDiscussion(client, discussion);
+        if (notesForDiscussion.stream()
                 .filter(this::isUserNote)
                 .anyMatch(note -> !isNoteFromCurrentUser(note, currentUser))) {
             addNoteToDiscussion(client, discussion, pullRequest, RESOLVED_ISSUE_NEEDING_CLOSED_MESSAGE);
+        } else if (deleteResolvedDiscussion) {
+            deleteDiscussion(client, discussion, pullRequest, notesForDiscussion.stream()
+                    .filter(note -> isNoteFromCurrentUser(note, currentUser))
+                    .toList());
         } else {
             resolveDiscussion(client, discussion, pullRequest);
         }
 
     }
 
-    private void deleteOrPlaceFinalCommentOnDiscussion(C client, U currentUser, D discussion, P pullRequest) {
+    private void deleteOrPlaceFinalCommentOnDiscussion(C client, U currentUser, D discussion, P pullRequest,
+                                                       boolean deleteSummary) {
         List<N> notesForDiscussion = getNotesForDiscussion(client, discussion);
         boolean outdatedMessageAlreadyPresent = notesForDiscussion.stream()
                 .filter(this::isUserNote)
@@ -267,8 +371,10 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
             .filter(this::isUserNote)
             .anyMatch(note -> !isNoteFromCurrentUser(note, currentUser))) {
             addNoteToDiscussion(client, discussion, pullRequest, RESOLVED_SUMMARY_NEEDING_CLOSED_MESSAGE);
-        } else {
+        } else if (deleteSummary) {
             deleteDiscussion(client, discussion, pullRequest, notesForDiscussion);
+        } else if (!isClosed(discussion, notesForDiscussion)) {
+            resolveDiscussion(client, discussion, pullRequest);
         }
 
     }
@@ -348,7 +454,8 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
 
     }
 
-    private record DiscussionNoteProjectIssueIdentifier<D, N>(D discussion, N note, ProjectIssueIdentifier projectIssueIdentifier) {
+    private record DiscussionNoteProjectIssueIdentifier<D, N>(D discussion, N note, ProjectIssueIdentifier projectIssueIdentifier,
+                                                              boolean open) {
 
     }
 }

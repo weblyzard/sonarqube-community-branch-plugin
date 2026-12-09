@@ -64,8 +64,8 @@ import org.sonar.api.PropertyType;
 import org.sonar.api.SonarQubeSide;
 import org.sonar.api.config.PropertyDefinition;
 import org.sonar.api.config.PropertyDefinition.ConfigScope;
-import org.sonar.api.rule.Severity;
-import org.sonar.api.rules.RuleType;
+import org.sonar.api.issue.impact.Severity;
+import org.sonar.api.issue.impact.SoftwareQuality;
 import org.sonar.core.config.PurgeConstants;
 import org.sonar.core.extension.CoreExtension;
 
@@ -81,12 +81,12 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
 
     public static final String IMAGE_URL_BASE = "com.github.mc1arke.sonarqube.plugin.branch.image-url-base";
 
-    // only list certain rule types as comments
-    public static final String PR_ALLOWED_RULE_TYPES =
-            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.ruleType";
-    // minimum issue severity for an issue to trigger a comment
-    public static final String PR_MINIMUM_ISSUE_SEVERITY =
-            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.minimumIssueSeverity";
+    // only add comments for issues impacting one of these software qualities
+    public static final String PR_ALLOWED_SOFTWARE_QUALITIES =
+            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.softwareQuality";
+    // minimum impact severity for an issue to trigger a comment
+    public static final String PR_MINIMUM_IMPACT_SEVERITY =
+            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.minimumImpactSeverity";
     // maximum number of issues to add
     public static final String PR_ISSUE_DISCUSSION_THRESHOLD =
             "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.issueDiscussionThreshold";
@@ -110,12 +110,12 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
     public static final String PR_DISABLE_ANALYSIS_PIPELINE_STATUS =
             "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.pipelinestatus.disable";
 
-    // list of available rule types
-    public static final List<String> PR_RULE_TYPES_LIST = List.of(
-            RuleType.BUG.name(), RuleType.VULNERABILITY.name(), RuleType.SECURITY_HOTSPOT.name(), RuleType.CODE_SMELL.name());
-    // (sorted) list of available severities
-    public static final List<String> PR_SEVERITIES_LIST = List.of(
-            Severity.INFO, Severity.MINOR, Severity.MAJOR, Severity.CRITICAL, Severity.BLOCKER);
+    // list of available software qualities
+    public static final List<SoftwareQuality> PR_SOFTWARE_QUALITIES_LIST = List.of(
+            SoftwareQuality.SECURITY, SoftwareQuality.RELIABILITY, SoftwareQuality.MAINTAINABILITY);
+    // list of available impact severities, from lowest to highest
+    public static final List<Severity> PR_IMPACT_SEVERITIES_LIST = List.of(
+            Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.BLOCKER);
     // threshold value for unlimited comments
     public static final long PR_ISSUE_DISCUSSION_THRESHOLD_UNLIMITED = -1L;
     // threshold value for no comments
@@ -205,29 +205,31 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                 MonoRepoFeature.class);
 
             int index = 1;
-            // only add issue comments for these rule types
-            context.addExtensions(PropertyDefinition.builder(PR_ALLOWED_RULE_TYPES)
+            // only add issue comments for issues impacting these software qualities
+            context.addExtensions(PropertyDefinition.builder(PR_ALLOWED_SOFTWARE_QUALITIES)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
                     .onConfigScopes(ConfigScope.PROJECT)
-                    .name("Rule types to add comments for")
-                    .description("Rule types for issue discussion thread creation (empty: all allowed) (Gitlab and Azure DevOps only).")
+                    .name("Software qualities to add comments for")
+                    .description("Only create issue discussion threads for issues impacting one of these software qualities "
+                            + "with at least the minimum impact severity (empty: all allowed) (Gitlab and Azure DevOps only).")
                     .type(PropertyType.SINGLE_SELECT_LIST)
-                    .options(PR_RULE_TYPES_LIST)
+                    .options(PR_SOFTWARE_QUALITIES_LIST.stream().map(Enum::name).toList())
                     .multiValues(true)
                     .index(index++)
                     .build());
 
-            // only add issue comments if issue has a minimum severity
-            context.addExtensions(PropertyDefinition.builder(PR_MINIMUM_ISSUE_SEVERITY)
+            // only add issue comments if issue has a minimum impact severity
+            context.addExtensions(PropertyDefinition.builder(PR_MINIMUM_IMPACT_SEVERITY)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
                     .onConfigScopes(ConfigScope.PROJECT)
-                    .name("Minimum issue severity for comment")
-                    .description("Minimum level of severity required for issue discussion thread creation (Gitlab and Azure DevOps only).")
+                    .name("Minimum impact severity for comment")
+                    .description("Minimum impact severity required for issue discussion thread creation. Issues without "
+                            + "impacts only get a discussion thread if no filter is set (Gitlab and Azure DevOps only).")
                     .type(PropertyType.SINGLE_SELECT_LIST)
-                    .options(PR_SEVERITIES_LIST)
-                    .defaultValue(Severity.INFO)
+                    .options(PR_IMPACT_SEVERITIES_LIST.stream().map(Enum::name).toList())
+                    .defaultValue(Severity.INFO.name())
                     .index(index++)
                     .build());
 

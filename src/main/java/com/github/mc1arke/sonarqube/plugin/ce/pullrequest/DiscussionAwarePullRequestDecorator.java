@@ -79,7 +79,10 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
         if (isInlineCommentsEnabled(projectAlmSettingDto)) {
             U user = getCurrentUser(client);
 
-            List<PostAnalysisIssueVisitor.ComponentIssue> openSonarqubeIssues = analysis.getScmReportableIssues();
+            // issues excluded by the software quality / severity filters are treated like fixed issues
+            List<PostAnalysisIssueVisitor.ComponentIssue> openSonarqubeIssues = analysis.getScmReportableIssues().stream()
+                    .filter(issue -> settings.isCommentable(issue.getIssue()))
+                    .toList();
 
             List<DiscussionNoteProjectIssueIdentifier<D, N>> currentProjectSonarqubeComments = findSonarqubeComments(client,
                     pullRequest,
@@ -240,7 +243,7 @@ public abstract class DiscussionAwarePullRequestDecorator<C, P, U, D, N> impleme
             return -1;
         }
         return impacts.values().stream()
-                .mapToInt(Severity::ordinal)
+                .mapToInt(DecorationSettings::severityRank)
                 .max()
                 .orElse(-1);
     }

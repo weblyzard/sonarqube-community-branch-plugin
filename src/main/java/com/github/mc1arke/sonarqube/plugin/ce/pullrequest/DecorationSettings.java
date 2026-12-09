@@ -18,6 +18,16 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest;
 
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.sonar.api.issue.impact.Severity;
+import org.sonar.api.issue.impact.SoftwareQuality;
+
 import com.github.mc1arke.sonarqube.plugin.CommunityBranchPlugin;
 
 /**
@@ -29,7 +39,13 @@ public record DecorationSettings(long issueDiscussionThreshold,
                                  boolean deleteSummary,
                                  boolean deleteResolvedDiscussions,
                                  boolean reopenResolvedDiscussions,
-                                 boolean disablePipelineStatus) {
+                                 boolean disablePipelineStatus,
+                                 Set<SoftwareQuality> allowedSoftwareQualities,
+                                 Severity minimumImpactSeverity) {
+
+    public DecorationSettings {
+        allowedSoftwareQualities = Set.copyOf(allowedSoftwareQualities);
+    }
 
     public static DecorationSettings from(AnalysisDetails analysis) {
         return new DecorationSettings(
@@ -40,7 +56,54 @@ public record DecorationSettings(long issueDiscussionThreshold,
                 booleanProperty(analysis, CommunityBranchPlugin.PR_DELETE_ANALYSIS_SUMMARY, true),
                 booleanProperty(analysis, CommunityBranchPlugin.PR_DELETE_RESOLVED_DISCUSSIONS, false),
                 booleanProperty(analysis, CommunityBranchPlugin.PR_REOPEN_RESOLVED_DISCUSSIONS, false),
-                booleanProperty(analysis, CommunityBranchPlugin.PR_DISABLE_ANALYSIS_PIPELINE_STATUS, false));
+                booleanProperty(analysis, CommunityBranchPlugin.PR_DISABLE_ANALYSIS_PIPELINE_STATUS, false),
+                analysis.getScannerProperty(CommunityBranchPlugin.PR_ALLOWED_SOFTWARE_QUALITIES)
+                        .map(DecorationSettings::parseSoftwareQualities)
+                        .orElse(Set.of()),
+                analysis.getScannerProperty(CommunityBranchPlugin.PR_MINIMUM_IMPACT_SEVERITY)
+                        .flatMap(value -> parseEnum(Severity.class, value))
+                        .orElse(Severity.INFO));
+    }
+
+    /**
+     * @return whether the given issue passes the software quality and impact severity filters. An issue passes if
+     * at least one of its impacts is on an allowed software quality with at least the minimum severity. Issues without
+     * impacts only pass if no filter is configured.
+     */
+    public boolean isCommentable(PostAnalysisIssueVisitor.LightIssue issue) {
+        if (allowedSoftwareQualities.isEmpty() && minimumImpactSeverity == Severity.INFO) {
+            return true;
+        }
+        Map<SoftwareQuality, Severity> impacts = issue.impacts();
+        if (impacts == null) {
+            return false;
+        }
+        int minimumRank = severityRank(minimumImpactSeverity);
+        return impacts.entrySet().stream()
+                .anyMatch(impact -> (allowedSoftwareQualities.isEmpty() || allowedSoftwareQualities.contains(impact.getKey()))
+                        && severityRank(impact.getValue()) >= minimumRank);
+    }
+
+    /**
+     * @return the rank of the severity from lowest (0) to highest, or -1 if unknown.
+     */
+    public static int severityRank(Severity severity) {
+        return CommunityBranchPlugin.PR_IMPACT_SEVERITIES_LIST.indexOf(severity);
+    }
+
+    private static Set<SoftwareQuality> parseSoftwareQualities(String value) {
+        return Arrays.stream(value.split(","))
+                .map(quality -> parseEnum(SoftwareQuality.class, quality))
+                .flatMap(Optional::stream)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static <E extends Enum<E>> Optional<E> parseEnum(Class<E> type, String value) {
+        try {
+            return Optional.of(Enum.valueOf(type, value.trim().toUpperCase(Locale.ROOT)));
+        } catch (IllegalArgumentException ex) {
+            return Optional.empty();
+        }
     }
 
     public boolean isIssueDiscussionsDisabled() {

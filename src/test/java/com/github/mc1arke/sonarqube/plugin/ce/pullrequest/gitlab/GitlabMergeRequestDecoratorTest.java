@@ -1158,7 +1158,41 @@ class GitlabMergeRequestDecoratorTest {
         assertThat(captor.getAllValues().getFirst()).isInstanceOf(CommitNote.class);
     }
 
-    private static final String SUMMARY_NOTE_BODY = "Summary comment" + System.lineSeparator()
+    @Test
+    void shouldOnlyStartDiscussionsForIssuesPassingSoftwareQualityAndSeverityFilters() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_ALLOWED_SOFTWARE_QUALITIES)).thenReturn(Optional.of("MAINTAINABILITY"));
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_MINIMUM_IMPACT_SEVERITY)).thenReturn(Optional.of("HIGH"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(
+                mockIssue("medium", 1, Severity.MEDIUM),
+                mockIssue("high", 2, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        when(gitlabClient.getMergeRequestDraftNotes(PROJECT_ID, MERGE_REQUEST_IID)).thenReturn(List.of(new DraftNote(99)));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        ArgumentCaptor<MergeRequestNote> captor = ArgumentCaptor.captor();
+        verify(gitlabClient, times(2)).addMergeRequestDiscussion(eq(PROJECT_ID), eq(MERGE_REQUEST_IID), captor.capture());
+        assertThat(captor.getAllValues().getFirst()).isInstanceOf(CommitNote.class)
+                .extracting(note -> ((CommitNote) note).getNewLine()).isEqualTo(2);
+        assertThat(captor.getAllValues().get(1)).isNotInstanceOf(CommitNote.class);
+    }
+
+    @Test
+    void shouldResolveDiscussionForIssueNoLongerPassingFilters() throws IOException {
+        when(analysisDetails.getScannerProperty(CommunityBranchPlugin.PR_MINIMUM_IMPACT_SEVERITY)).thenReturn(Optional.of("BLOCKER"));
+        List<PostAnalysisIssueVisitor.ComponentIssue> issues = List.of(mockIssue("issueKey1", 999, Severity.HIGH));
+        when(analysisDetails.getScmReportableIssues()).thenReturn(issues);
+        Note note = new Note(101, false, sonarqubeUser, issueNoteBody("issueKey1"), false, true);
+        when(gitlabClient.getMergeRequestDiscussions(anyLong(), anyLong()))
+                .thenReturn(List.of(new Discussion("discussionId", List.of(note))));
+
+        underTest.decorateQualityGateStatus(analysisDetails, almSettingDto, projectAlmSettingDto);
+
+        verify(gitlabClient).resolveMergeRequestDiscussion(PROJECT_ID, MERGE_REQUEST_IID, "discussionId");
+        verify(gitlabClient, never()).getMergeRequestDraftNotes(anyLong(), anyLong());
+    }
+
+    private static final String SUMMARY_NOTE_BODY ="Summary comment" + System.lineSeparator()
             + "[View in SonarQube](http://host.domain/dashboard?id=" + PROJECT_KEY + "&pullRequest=123)";
 
     private static String issueNoteBody(String issueKey) {

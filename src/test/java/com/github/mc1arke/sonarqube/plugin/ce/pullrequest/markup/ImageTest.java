@@ -30,6 +30,12 @@ class ImageTest {
         Image image = new Image("alt", "source");
         assertThat(image).extracting(Image::getAltText).isEqualTo("alt");
         assertThat(image).extracting(Image::getSource).isEqualTo("source");
+        assertThat(image.getSize()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnSizeWhenSet() {
+        assertThat(new Image("alt", "source", 16).getSize()).contains(16);
     }
 
     @Test

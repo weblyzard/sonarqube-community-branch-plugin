@@ -40,7 +40,11 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
 
     @Override
     public Formatter<Image> imageFormatter() {
-        return node -> String.format("![%s](%s)", node.getAltText(), node.getSource());
+        // Markdown cannot size images, so sized ones fall back to HTML, which GitHub, GitLab and Azure DevOps all accept
+        return node -> node.getSize()
+                .map(size -> String.format("<img src=\"%s\" alt=\"%s\" width=\"%d\" height=\"%d\">",
+                        htmlEscaper().escape(node.getSource()), htmlEscaper().escape(node.getAltText()), size, size))
+                .orElseGet(() -> String.format("![%s](%s)", node.getAltText(), node.getSource()));
     }
 
     @Override

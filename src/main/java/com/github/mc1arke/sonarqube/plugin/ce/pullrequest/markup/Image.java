@@ -18,15 +18,30 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup;
 
+import java.util.Optional;
+
 public final class Image extends Node {
 
     private final String altText;
     private final String source;
+    private final Integer size;
 
     public Image(String altText, String source) {
+        this(altText, source, null);
+    }
+
+    /**
+     * @param size display width and height in pixels, e.g. to show a 2x image at its intended size
+     */
+    public Image(String altText, String source, Integer size) {
         super();
         this.altText = altText;
         this.source = source;
+        this.size = size;
+    }
+
+    Optional<Integer> getSize() {
+        return Optional.ofNullable(size);
     }
 
     String getAltText() {

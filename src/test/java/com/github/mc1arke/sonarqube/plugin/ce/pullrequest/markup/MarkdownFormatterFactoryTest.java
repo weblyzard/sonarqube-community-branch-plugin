@@ -50,6 +50,13 @@ class MarkdownFormatterFactoryTest {
     }
 
     @Test
+    void testSizedImageFormatterUsesEscapedHtml() {
+        MarkdownFormatterFactory testCase = new MarkdownFormatterFactory();
+        assertEquals("<img src=\"source?a=1&amp;b=2\" alt=\"&quot;alt&quot;\" width=\"16\" height=\"16\">",
+                testCase.imageFormatter().format(new Image("\"alt\"", "source?a=1&b=2", 16)));
+    }
+
+    @Test
     void testLinkFormatter() {
         MarkdownFormatterFactory testCase = new MarkdownFormatterFactory();
         assertEquals("[Text](http://url)", testCase.linkFormatter().format(new Link("http://url", new Text("Text"))));

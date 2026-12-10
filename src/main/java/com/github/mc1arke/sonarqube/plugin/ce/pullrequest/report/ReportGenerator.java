@@ -57,6 +57,10 @@ public class ReportGenerator {
 
     private static final String NO_DATA_IMAGE_PATH = "common/no-data-16px.png";
     private static final String PASSED_IMAGE_PATH = "common/passed-16px.png";
+    private static final Map<SoftwareQuality, String> SOFTWARE_QUALITY_ICONS = Map.of(
+            SoftwareQuality.SECURITY, "security",
+            SoftwareQuality.RELIABILITY, "reliability",
+            SoftwareQuality.MAINTAINABILITY, "maintainability");
 
     private final Server server;
     private final Configuration configuration;
@@ -137,7 +141,7 @@ public class ReportGenerator {
                     baseImageUrl + "/" + PASSED_IMAGE_PATH,
                     findMeasure(CoreMetrics.SECURITY_HOTSPOTS_KEY).map(Measure::getIntValue).orElse(0)))
                 .withFixedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&fixedInPullRequest=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/fixed-16px.png", fixedIssues))
-                .withNewIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/" + PASSED_IMAGE_PATH, newIssues))
+                .withNewIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), summaryIconUrl(baseImageUrl, "new-issues", newIssues > 0 ? "red" : "green"), newIssues))
                 .withAcceptedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&issueStatus=ACCEPTED", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/accepted-16px.png", acceptedIssues))
                 .withNewIssuesBySoftwareQuality(createNewIssuesBySoftwareQuality(analysisDetails, baseImageUrl))
                 .build();
@@ -154,9 +158,19 @@ public class ReportGenerator {
             String url = String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false&impactSoftwareQualities=%s", server.getPublicRootUrl(),
                     URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8),
                     URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8), softwareQuality.name());
-            result.put(softwareQuality, new UrlIconMetric<>(url, baseImageUrl + "/" + PASSED_IMAGE_PATH, count));
+            result.put(softwareQuality, new UrlIconMetric<>(url, summaryIconUrl(baseImageUrl, SOFTWARE_QUALITY_ICONS.get(softwareQuality), count > 0 ? "red" : "green"), count));
         }
         return result;
+    }
+
+    /**
+     * Summary icons are rendered from Google's Material Symbols (Apache 2.0, see static/summary/LICENSE-material-symbols.txt).
+     * Red marks a bad outcome, green a good one. The PNGs are 32px so they stay sharp on high-DPI
+     * screens when shown at 16px; PNG rather than SVG because Gmail and Outlook don't render SVG (#558). SVG versions
+     * of the same icons are kept alongside them for future use.
+     */
+    private static String summaryIconUrl(String baseImageUrl, String name, String color) {
+        return baseImageUrl + "/summary/" + name + "-" + color + "-32px.png";
     }
 
     private String getComponentMeasuresUrlForCodeMetrics(AnalysisDetails analysisDetails, String codeMetricsKey) {

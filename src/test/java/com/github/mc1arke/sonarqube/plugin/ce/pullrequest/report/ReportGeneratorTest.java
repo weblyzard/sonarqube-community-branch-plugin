@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.sonar.api.ce.posttask.Project;
@@ -211,12 +212,12 @@ class ReportGeneratorTest {
                         .withStatusDescription("Failed")
                         .withStatusImageUrl("http://localhost:9000/static/communityBranchPlugin/checks/QualityGateBadge/failed-16px.png")
                         .withAcceptedIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&issueStatus=ACCEPTED", "http://localhost:9000/static/communityBranchPlugin/common/accepted-16px.png", 0))
-                        .withNewIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 5L))
+                        .withNewIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false", "http://localhost:9000/static/communityBranchPlugin/summary/new-issues-red-32px.png", 5L))
                         .withFixedIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&fixedInPullRequest=5", "http://localhost:9000/static/communityBranchPlugin/common/fixed-16px.png", 0))
                         .withNewIssuesBySoftwareQuality(Map.of(
-                                SoftwareQuality.SECURITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=SECURITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 2L),
-                                SoftwareQuality.RELIABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=RELIABILITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 2L),
-                                SoftwareQuality.MAINTAINABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=MAINTAINABILITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 1L)))
+                                SoftwareQuality.SECURITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=SECURITY", "http://localhost:9000/static/communityBranchPlugin/summary/security-red-32px.png", 2L),
+                                SoftwareQuality.RELIABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=RELIABILITY", "http://localhost:9000/static/communityBranchPlugin/summary/reliability-red-32px.png", 2L),
+                                SoftwareQuality.MAINTAINABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=MAINTAINABILITY", "http://localhost:9000/static/communityBranchPlugin/summary/maintainability-red-32px.png", 1L)))
                         .withFailedQualityGateConditions(List.of("19 Lines to Cover (is less than 20)",
                                 "2 Maintainability Issues (is greater than 0)",
                                 "68.00% Line Coverage (is less than 80.00%)",
@@ -227,6 +228,37 @@ class ReportGeneratorTest {
         assertThat(underTest.createAnalysisSummary(analysisDetails))
                 .usingRecursiveComparison()
                 .isEqualTo(expected);
+    }
+
+    @Test
+    void shouldUseGreenIconsWithoutNewIssues() {
+        AnalysisDetails analysisDetails = mock();
+        when(analysisDetails.getPullRequestId()).thenReturn("5");
+        when(analysisDetails.getAnalysisProjectKey()).thenReturn("projectKey");
+        when(analysisDetails.getIssues()).thenReturn(List.of());
+        when(analysisDetails.findFailedQualityGateConditions()).thenReturn(List.of());
+        when(analysisDetails.findQualityGateCondition(any())).thenReturn(Optional.empty());
+        when(analysisDetails.getQualityGateStatus()).thenReturn(QualityGate.Status.OK);
+
+        TreeRootHolder treeRootHolder = mock();
+        Component rootComponent = mock();
+        when(treeRootHolder.getRoot()).thenReturn(rootComponent);
+        MetricRepository metricRepository = mock();
+        MeasureRepository measureRepository = mock();
+        when(measureRepository.getRawMeasure(any(), any())).thenReturn(Optional.empty());
+
+        Server server = mock();
+        when(server.getPublicRootUrl()).thenReturn("http://localhost:9000");
+        ReportGenerator underTest = new ReportGenerator(server, mock(), measureRepository, metricRepository, treeRootHolder);
+
+        AnalysisSummary summary = underTest.createAnalysisSummary(analysisDetails);
+
+        String iconBase = "http://localhost:9000/static/communityBranchPlugin/summary/";
+        assertThat(summary.getNewIssues().getIconUrl()).isEqualTo(iconBase + "new-issues-green-32px.png");
+        assertThat(summary.getNewIssuesBySoftwareQuality()).allSatisfy((quality, metric) -> {
+            assertThat(metric.getValue()).isZero();
+            assertThat(metric.getIconUrl()).isEqualTo(iconBase + quality.name().toLowerCase() + "-green-32px.png");
+        });
     }
 
     @CsvSource({"SECURITY, security_hotspots?id=project-key&pullRequest=pull-request-id&hotspots=issue-key",

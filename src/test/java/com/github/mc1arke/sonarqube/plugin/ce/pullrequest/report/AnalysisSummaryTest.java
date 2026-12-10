@@ -80,7 +80,7 @@ class AnalysisSummaryTest {
                 new Heading(4, new Text("Issues")),
                 new List(List.Style.BULLET,
                     new ListItem(
-                        new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"),
+                        new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl", 16),
                         new Text(" "),
                         new Text("666 New Issues"))),
                 new ListItem(
@@ -146,7 +146,7 @@ class AnalysisSummaryTest {
             new Heading(4, new Text("Issues")),
             new List(List.Style.BULLET,
                 new ListItem(
-                    new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"),
+                    new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl", 16),
                         new Text(" "),
                         new Text("666 New Issues"))),
                 new ListItem(
@@ -220,10 +220,10 @@ class AnalysisSummaryTest {
                 new ListItem(new Text("issuec"))),
             new Heading(4, new Text("Issues")),
             new List(List.Style.BULLET,
-                new ListItem(new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"), new Text(" "), new Text("3 New Issues"))),
-                new ListItem(new Link("reliabilityUrl", new Image("Reliability", "reliabilityImageUrl"), new Text(" "), new Text("2 Reliability Issues"))),
-                new ListItem(new Link("securityUrl", new Image("Security", "securityImageUrl"), new Text(" "), new Text("1 Security Issue"))),
-                new ListItem(new Link("maintainabilityUrl", new Image("Maintainability", "maintainabilityImageUrl"), new Text(" "), new Text("0 Maintainability Issues"))),
+                new ListItem(new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl", 16), new Text(" "), new Text("3 New Issues"))),
+                new ListItem(new Link("reliabilityUrl", new Image("Reliability", "reliabilityImageUrl", 16), new Text(" "), new Text("2 Reliability Issues"))),
+                new ListItem(new Link("securityUrl", new Image("Security", "securityImageUrl", 16), new Text(" "), new Text("1 Security Issue"))),
+                new ListItem(new Link("maintainabilityUrl", new Image("Maintainability", "maintainabilityImageUrl", 16), new Text(" "), new Text("0 Maintainability Issues"))),
                 new ListItem(new Link("fixedIssuesUrl", new Image("Fixed Issues", "fixedIssuesImageUrl"), new Text(" "), new Text("1 Fixed Issue"))),
                 new ListItem(new Link("acceptedIssuesUrl", new Image("Accepted Issues", "acceptedIssuesImageUrl"), new Text(" "), new Text("1 Accepted Issue")))),
             new Heading(4, new Text("Measures")),

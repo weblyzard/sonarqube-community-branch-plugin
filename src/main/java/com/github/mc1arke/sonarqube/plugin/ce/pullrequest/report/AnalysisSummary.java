@@ -47,6 +47,10 @@ public final class AnalysisSummary {
     // same order as the former Bugs / Vulnerabilities / Code Smells breakdown
     private static final List<SoftwareQuality> SOFTWARE_QUALITY_ORDER = List.of(
             SoftwareQuality.RELIABILITY, SoftwareQuality.SECURITY, SoftwareQuality.MAINTAINABILITY);
+
+    // the issue icons are 2x PNGs (see ReportGenerator), shown at 16px to stay sharp on high-DPI screens
+    private static final int SUMMARY_ICON_SIZE = 16;
+
     private final String summaryImageUrl;
     private final String projectKey;
 
@@ -173,12 +177,12 @@ public final class AnalysisSummary {
         }
 
         List<ListItem> issueItems = new ArrayList<>();
-        issueItems.add(new ListItem(new Link(getNewIssues().getUrl(), new Image("New Issues", getNewIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getNewIssues().getValue(), "New Issue", "New Issues")))));
+        issueItems.add(new ListItem(new Link(getNewIssues().getUrl(), summaryIcon("New Issues", getNewIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getNewIssues().getValue(), "New Issue", "New Issues")))));
         for (SoftwareQuality softwareQuality : SOFTWARE_QUALITY_ORDER) {
             UrlIconMetric<Long> metric = getNewIssuesBySoftwareQuality().get(softwareQuality);
             if (metric != null) {
                 String label = softwareQualityLabel(softwareQuality);
-                issueItems.add(new ListItem(new Link(metric.getUrl(), new Image(label, metric.getIconUrl()), new Text(" "), new Text(pluralOf(metric.getValue(), label + " Issue", label + " Issues")))));
+                issueItems.add(new ListItem(new Link(metric.getUrl(), summaryIcon(label, metric.getIconUrl()), new Text(" "), new Text(pluralOf(metric.getValue(), label + " Issue", label + " Issues")))));
             }
         }
         issueItems.add(new ListItem(new Link(getFixedIssues().getUrl(), new Image("Fixed Issues", getFixedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getFixedIssues().getValue(), "Fixed Issue", "Fixed Issues")))));
@@ -217,6 +221,10 @@ public final class AnalysisSummary {
 
     private static String pluralOf(long value, String singleLabel, String multiLabel) {
         return value + " " + (1 == value ? singleLabel : multiLabel);
+    }
+
+    private static Image summaryIcon(String altText, String source) {
+        return new Image(altText, source, SUMMARY_ICON_SIZE);
     }
 
     private static String softwareQualityLabel(SoftwareQuality softwareQuality) {

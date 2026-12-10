@@ -25,19 +25,28 @@ import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Heading;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Image;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Link;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.ListItem;
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Node;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Paragraph;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Text;
+
+import org.sonar.api.issue.impact.SoftwareQuality;
 
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 public final class AnalysisSummary {
 
+    // same order as the former Bugs / Vulnerabilities / Code Smells breakdown
+    private static final List<SoftwareQuality> SOFTWARE_QUALITY_ORDER = List.of(
+            SoftwareQuality.RELIABILITY, SoftwareQuality.SECURITY, SoftwareQuality.MAINTAINABILITY);
     private final String summaryImageUrl;
     private final String projectKey;
 
@@ -57,8 +66,11 @@ public final class AnalysisSummary {
     private final UrlIconMetric<Integer> acceptedIssues;
     private final UrlIconMetric<Integer> fixedIssues;
     private final UrlIconMetric<Integer> securityHotspots;
+    private final Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality;
 
     private AnalysisSummary(Builder builder) {
+        this.newIssuesBySoftwareQuality = new EnumMap<>(SoftwareQuality.class);
+        this.newIssuesBySoftwareQuality.putAll(builder.newIssuesBySoftwareQuality);
         this.summaryImageUrl = builder.summaryImageUrl;
         this.projectKey = builder.projectKey;
         this.statusDescription = builder.statusDescription;
@@ -137,66 +149,79 @@ public final class AnalysisSummary {
         return newIssues;
     }
 
+    public Map<SoftwareQuality, UrlIconMetric<Long>> getNewIssuesBySoftwareQuality() {
+        return newIssuesBySoftwareQuality;
+    }
+
     public String format(FormatterFactory formatterFactory) {
         NumberFormat decimalFormat = new DecimalFormat("#0.00", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
 
         List<String> failedConditions = getFailedQualityGateConditions();
+        boolean passed = failedConditions.isEmpty();
 
-        if (failedConditions.isEmpty()) {
-            Document document = new Document(new Heading(3, new Image(getStatusDescription(), getStatusImageUrl()),
-                new Text(" "),
-                new Text("Quality Gate passed")),
-                new Heading(4, new Text("Issues")),
-                new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                    com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
-                    new ListItem(new Link(getNewIssues().getUrl(), new Image("New Issues", getNewIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getNewIssues().getValue(), "New Issue", "New Issues")))),
-                    new ListItem(new Link(getFixedIssues().getUrl(), new Image("Fixed Issues", getFixedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getFixedIssues().getValue(), "Fixed Issue", "Fixed Issues")))),
-                    new ListItem(new Link(getAcceptedIssues().getUrl(), new Image("Accepted Issues", getAcceptedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getAcceptedIssues().getValue(), "Accepted Issue", "Accepted Issues"))))
-                ),
-                new Heading(4, new Text("Measures")),
-                new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                    com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
-                    new ListItem(new Link(getSecurityHotspots().getUrl(), new Image("Security Hotspots", getSecurityHotspots().getIconUrl()), new Text(" "), new Text(pluralOf(getSecurityHotspots().getValue(), "Security Hotspot", "Security Hotspots")))),
-                    new ListItem(new Link(getCoverage().getUrl(), new Image("Coverage", getCoverage().getIconUrl()), new Text(" "), new Text(
-                        Optional.ofNullable(getNewCoverage())
-                            .map(decimalFormat::format)
-                            .map(i -> i + "% Coverage")
-                            .orElse("No data about coverage")
-                            + Optional.ofNullable(getCoverage().getValue())
-                            .map(decimalFormat::format)
-                            .map( i -> " (" + i + "% Estimated after merge)")
-                            .orElse("")))),
-                    new ListItem(new Link(getDuplications().getUrl(), new Image("Duplications", getDuplications().getIconUrl()), new Text(" "), new Text(Optional.ofNullable(getNewDuplications())
-                        .map(decimalFormat::format)
-                        .map(i -> i + "% Duplicated Code")
-                        .orElse("No data about duplications")
-                        + Optional.ofNullable(getDuplications().getValue())
-                        .map(decimalFormat::format)
-                        .map(i -> " (" + i + "% Estimated after merge)")
-                        .orElse(""))))),
-                new Paragraph(new Bold(new Text("Project ID:")), new Text(" "), new Text(getProjectKey())),
-                new Paragraph(new Link(getDashboardUrl(), new Text("View in SonarQube"))));
-
-            return formatterFactory.documentFormatter().format(document);
-        } else {
-            Document document = new Document(new Heading(3, new Image(getStatusDescription(), getStatusImageUrl()),
-                new Text(" "),
-                new Text("Quality Gate failed")),
-                new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                    com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
-                    failedConditions.stream()
-                        .map(Text::new)
-                        .map(ListItem::new)
-                        .toArray(ListItem[]::new)),
-                new Paragraph(new Bold(new Text("Project ID:")), new Text(" "), new Text(getProjectKey())),
-                new Paragraph(new Link(getDashboardUrl(), new Text("View in SonarQube"))));
-
-            return formatterFactory.documentFormatter().format(document);
+        List<Node> nodes = new ArrayList<>();
+        nodes.add(new Heading(3, new Image(getStatusDescription(), getStatusImageUrl()),
+            new Text(" "),
+            new Text(passed ? "Quality Gate passed" : "Quality Gate failed")));
+        if (!passed) {
+            nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+                com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+                failedConditions.stream()
+                    .map(Text::new)
+                    .map(ListItem::new)
+                    .toArray(ListItem[]::new)));
         }
+
+        List<ListItem> issueItems = new ArrayList<>();
+        issueItems.add(new ListItem(new Link(getNewIssues().getUrl(), new Image("New Issues", getNewIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getNewIssues().getValue(), "New Issue", "New Issues")))));
+        for (SoftwareQuality softwareQuality : SOFTWARE_QUALITY_ORDER) {
+            UrlIconMetric<Long> metric = getNewIssuesBySoftwareQuality().get(softwareQuality);
+            if (metric != null) {
+                String label = softwareQualityLabel(softwareQuality);
+                issueItems.add(new ListItem(new Link(metric.getUrl(), new Image(label, metric.getIconUrl()), new Text(" "), new Text(pluralOf(metric.getValue(), label + " Issue", label + " Issues")))));
+            }
+        }
+        issueItems.add(new ListItem(new Link(getFixedIssues().getUrl(), new Image("Fixed Issues", getFixedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getFixedIssues().getValue(), "Fixed Issue", "Fixed Issues")))));
+        issueItems.add(new ListItem(new Link(getAcceptedIssues().getUrl(), new Image("Accepted Issues", getAcceptedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getAcceptedIssues().getValue(), "Accepted Issue", "Accepted Issues")))));
+
+        nodes.add(new Heading(4, new Text("Issues")));
+        nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+            com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+            issueItems.toArray(ListItem[]::new)));
+        nodes.add(new Heading(4, new Text("Measures")));
+        nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+            com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+            new ListItem(new Link(getSecurityHotspots().getUrl(), new Image("Security Hotspots", getSecurityHotspots().getIconUrl()), new Text(" "), new Text(pluralOf(getSecurityHotspots().getValue(), "Security Hotspot", "Security Hotspots")))),
+            new ListItem(new Link(getCoverage().getUrl(), new Image("Coverage", getCoverage().getIconUrl()), new Text(" "), new Text(
+                Optional.ofNullable(getNewCoverage())
+                    .map(decimalFormat::format)
+                    .map(i -> i + "% Coverage")
+                    .orElse("No data about coverage")
+                    + Optional.ofNullable(getCoverage().getValue())
+                    .map(decimalFormat::format)
+                    .map( i -> " (" + i + "% Estimated after merge)")
+                    .orElse("")))),
+            new ListItem(new Link(getDuplications().getUrl(), new Image("Duplications", getDuplications().getIconUrl()), new Text(" "), new Text(Optional.ofNullable(getNewDuplications())
+                .map(decimalFormat::format)
+                .map(i -> i + "% Duplicated Code")
+                .orElse("No data about duplications")
+                + Optional.ofNullable(getDuplications().getValue())
+                .map(decimalFormat::format)
+                .map(i -> " (" + i + "% Estimated after merge)")
+                .orElse(""))))));
+        nodes.add(new Paragraph(new Bold(new Text("Project ID:")), new Text(" "), new Text(getProjectKey())));
+        nodes.add(new Paragraph(new Link(getDashboardUrl(), new Text("View in SonarQube"))));
+
+        return formatterFactory.documentFormatter().format(new Document(nodes.toArray(Node[]::new)));
     }
 
     private static String pluralOf(long value, String singleLabel, String multiLabel) {
         return value + " " + (1 == value ? singleLabel : multiLabel);
+    }
+
+    private static String softwareQualityLabel(SoftwareQuality softwareQuality) {
+        String name = softwareQuality.name();
+        return name.charAt(0) + name.substring(1).toLowerCase(Locale.ROOT);
     }
 
     public static Builder builder() {
@@ -224,6 +249,7 @@ public final class AnalysisSummary {
         private UrlIconMetric<Integer> fixedIssues;
         private UrlIconMetric<Integer> acceptedIssues;
         private UrlIconMetric<Integer> securityHotspots;
+        private Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality = Map.of();
 
         private Builder() {
             super();
@@ -301,6 +327,11 @@ public final class AnalysisSummary {
 
         public Builder withAcceptedIssues(UrlIconMetric<Integer> acceptedIssues) {
             this.acceptedIssues = acceptedIssues;
+            return this;
+        }
+
+        public Builder withNewIssuesBySoftwareQuality(Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality) {
+            this.newIssuesBySoftwareQuality = newIssuesBySoftwareQuality;
             return this;
         }
 

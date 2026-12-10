@@ -213,6 +213,10 @@ class ReportGeneratorTest {
                         .withAcceptedIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&issueStatus=ACCEPTED", "http://localhost:9000/static/communityBranchPlugin/common/accepted-16px.png", 0))
                         .withNewIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 5L))
                         .withFixedIssues(new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&fixedInPullRequest=5", "http://localhost:9000/static/communityBranchPlugin/common/fixed-16px.png", 0))
+                        .withNewIssuesBySoftwareQuality(Map.of(
+                                SoftwareQuality.SECURITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=SECURITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 2L),
+                                SoftwareQuality.RELIABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=RELIABILITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 2L),
+                                SoftwareQuality.MAINTAINABILITY, new AnalysisSummary.UrlIconMetric<>("http://localhost:9000/project/issues?id=projectKey&pullRequest=5&resolved=false&impactSoftwareQualities=MAINTAINABILITY", "http://localhost:9000/static/communityBranchPlugin/common/passed-16px.png", 1L)))
                         .withFailedQualityGateConditions(List.of("19 Lines to Cover (is less than 20)",
                                 "2 Maintainability Issues (is greater than 0)",
                                 "68.00% Line Coverage (is less than 80.00%)",

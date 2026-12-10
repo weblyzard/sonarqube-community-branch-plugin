@@ -24,8 +24,10 @@ import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.AnalysisSummary.UrlIconMetric;
@@ -137,7 +139,24 @@ public class ReportGenerator {
                 .withFixedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&fixedInPullRequest=%s", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/fixed-16px.png", fixedIssues))
                 .withNewIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/" + PASSED_IMAGE_PATH, newIssues))
                 .withAcceptedIssues(new UrlIconMetric<>(String.format("%s/project/issues?id=%s&pullRequest=%s&issueStatus=ACCEPTED", server.getPublicRootUrl(), URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8), URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8)), baseImageUrl + "/common/accepted-16px.png", acceptedIssues))
+                .withNewIssuesBySoftwareQuality(createNewIssuesBySoftwareQuality(analysisDetails, baseImageUrl))
                 .build();
+    }
+
+    private Map<SoftwareQuality, UrlIconMetric<Long>> createNewIssuesBySoftwareQuality(AnalysisDetails analysisDetails, String baseImageUrl) {
+        Map<SoftwareQuality, UrlIconMetric<Long>> result = new EnumMap<>(SoftwareQuality.class);
+        for (SoftwareQuality softwareQuality : List.of(SoftwareQuality.SECURITY, SoftwareQuality.RELIABILITY, SoftwareQuality.MAINTAINABILITY)) {
+            long count = analysisDetails.getIssues().stream()
+                    .map(PostAnalysisIssueVisitor.ComponentIssue::getIssue)
+                    .filter(issue -> issue.issueStatus() == IssueStatus.OPEN)
+                    .filter(issue -> issue.impacts() != null && issue.impacts().containsKey(softwareQuality))
+                    .count();
+            String url = String.format("%s/project/issues?id=%s&pullRequest=%s&resolved=false&impactSoftwareQualities=%s", server.getPublicRootUrl(),
+                    URLEncoder.encode(analysisDetails.getAnalysisProjectKey(), StandardCharsets.UTF_8),
+                    URLEncoder.encode(analysisDetails.getPullRequestId(), StandardCharsets.UTF_8), softwareQuality.name());
+            result.put(softwareQuality, new UrlIconMetric<>(url, baseImageUrl + "/" + PASSED_IMAGE_PATH, count));
+        }
+        return result;
     }
 
     private String getComponentMeasuresUrlForCodeMetrics(AnalysisDetails analysisDetails, String codeMetricsKey) {

@@ -25,8 +25,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.sonar.api.issue.impact.SoftwareQuality;
 import org.mockito.ArgumentCaptor;
 
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Bold;
@@ -78,11 +80,11 @@ class AnalysisSummaryTest {
                 new Heading(4, new Text("Issues")),
                 new List(List.Style.BULLET,
                     new ListItem(
-                        new Link("newIssuesUrl", new Image("New Issues","newIssuesImageUrl"),
+                        new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"),
                         new Text(" "),
                         new Text("666 New Issues"))),
                 new ListItem(
-                        new Link("fixedIssuesUrl", new Image("Fixed Issues","fixedIssuesImageUrl"),
+                        new Link("fixedIssuesUrl", new Image("Fixed Issues", "fixedIssuesImageUrl"),
                         new Text(" "),
                         new Text("12 Fixed Issues"))),
                 new ListItem(
@@ -144,11 +146,11 @@ class AnalysisSummaryTest {
             new Heading(4, new Text("Issues")),
             new List(List.Style.BULLET,
                 new ListItem(
-                    new Link("newIssuesUrl", new Image("New Issues","newIssuesImageUrl"),
+                    new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"),
                         new Text(" "),
                         new Text("666 New Issues"))),
                 new ListItem(
-                    new Link("fixedIssuesUrl", new Image("Fixed Issues","fixedIssuesImageUrl"),
+                    new Link("fixedIssuesUrl", new Image("Fixed Issues", "fixedIssuesImageUrl"),
                         new Text(" "),
                         new Text("12 Fixed Issues"))),
                 new ListItem(
@@ -177,7 +179,7 @@ class AnalysisSummaryTest {
 
 
     @Test
-    void shouldOnlyShowFailedConditionsAndNotMeasuresOrIssuesMetricsWhenQualityGateFails() {
+    void shouldShowFailedConditionsAndIssuesBySoftwareQualityAndMeasuresWhenQualityGateFails() {
         AnalysisSummary underTest = AnalysisSummary.builder()
             .withNewDuplications(BigDecimal.valueOf(199))
             .withSummaryImageUrl("summaryImageUrl")
@@ -192,7 +194,11 @@ class AnalysisSummaryTest {
             .withStatusImageUrl("statusImageUrl")
             .withAcceptedIssues(new AnalysisSummary.UrlIconMetric<>("acceptedIssuesUrl", "acceptedIssuesImageUrl", 1))
             .withFixedIssues(new AnalysisSummary.UrlIconMetric<>("fixedIssuesUrl", "fixedIssuesImageUrl", 1))
-            .withNewIssues(new AnalysisSummary.UrlIconMetric<>("newIssuesUrl", "newIssuesImageUrl", 1L))
+            .withNewIssues(new AnalysisSummary.UrlIconMetric<>("newIssuesUrl", "newIssuesImageUrl", 3L))
+            .withNewIssuesBySoftwareQuality(Map.of(
+                SoftwareQuality.MAINTAINABILITY, new AnalysisSummary.UrlIconMetric<>("maintainabilityUrl", "maintainabilityImageUrl", 0L),
+                SoftwareQuality.SECURITY, new AnalysisSummary.UrlIconMetric<>("securityUrl", "securityImageUrl", 1L),
+                SoftwareQuality.RELIABILITY, new AnalysisSummary.UrlIconMetric<>("reliabilityUrl", "reliabilityImageUrl", 2L)))
             .build();
 
         Formatter<Document> formatter = mock();
@@ -212,6 +218,19 @@ class AnalysisSummaryTest {
                 new ListItem(new Text("issuea")),
                 new ListItem(new Text("issueb")),
                 new ListItem(new Text("issuec"))),
+            new Heading(4, new Text("Issues")),
+            new List(List.Style.BULLET,
+                new ListItem(new Link("newIssuesUrl", new Image("New Issues", "newIssuesImageUrl"), new Text(" "), new Text("3 New Issues"))),
+                new ListItem(new Link("reliabilityUrl", new Image("Reliability", "reliabilityImageUrl"), new Text(" "), new Text("2 Reliability Issues"))),
+                new ListItem(new Link("securityUrl", new Image("Security", "securityImageUrl"), new Text(" "), new Text("1 Security Issue"))),
+                new ListItem(new Link("maintainabilityUrl", new Image("Maintainability", "maintainabilityImageUrl"), new Text(" "), new Text("0 Maintainability Issues"))),
+                new ListItem(new Link("fixedIssuesUrl", new Image("Fixed Issues", "fixedIssuesImageUrl"), new Text(" "), new Text("1 Fixed Issue"))),
+                new ListItem(new Link("acceptedIssuesUrl", new Image("Accepted Issues", "acceptedIssuesImageUrl"), new Text(" "), new Text("1 Accepted Issue")))),
+            new Heading(4, new Text("Measures")),
+            new List(List.Style.BULLET,
+                new ListItem(new Link("securityHotspotsUrl", new Image("Security Hotspots", "securityHotspotsImageUrl"), new Text(" "), new Text("69 Security Hotspots"))),
+                new ListItem(new Link("codeCoverageUrl", new Image("Coverage", "codeCoverageImageUrl"), new Text(" "), new Text("99.00% Coverage (303.00% Estimated after merge)"))),
+                new ListItem(new Link("duplicationsUrl", new Image("Duplications", "duplicationsUrl"), new Text(" "), new Text("199.00% Duplicated Code")))),
             new Paragraph(new Bold(new Text("Project ID:")), new Text(" "), new Text("projectKey")),
             new Paragraph(new Link("dashboardUrl", new Text("View in SonarQube"))));
 

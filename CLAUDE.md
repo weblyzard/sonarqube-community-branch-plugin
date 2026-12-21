@@ -9,4 +9,4 @@ This is webLyzard’s fork of [mc1arke/sonarqube-community-branch-plugin](https:
 - Base PRs for upstream on `upstream/master`, never on a fork branch – otherwise `.vscode/` and this file leak into them.
 - `.devcontainer/` is a separate internal repository cloned into the checkout and excluded via `.git/info/exclude`; never commit it here.
 - When merging upstream, resolve every conflict deliberately: taking upstream wholesale once silently dropped all fork features.
-- In the devcontainer, git remotes are unreachable by design (firewall): fetch, push and PRs happen on the host. The personal CLAUDE.md is mounted read-only – put personal learnings into `CLAUDE.local.md`.
+- In the devcontainer, `.git` is read-only and git remotes are unreachable by design (firewall): commits, fetch, push and PRs happen on the host. The personal CLAUDE.md is mounted read-only – put personal learnings into `CLAUDE.local.md`.

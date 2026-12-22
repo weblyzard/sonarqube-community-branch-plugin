@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022 Michael Clarke
+ * Copyright (C) 2022-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,24 +18,38 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report;
 
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Bold;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Document;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.FormatterFactory;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Heading;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Image;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Link;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.ListItem;
+import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Node;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Paragraph;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.Text;
+
+import org.sonar.api.issue.impact.SoftwareQuality;
 
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 public final class AnalysisSummary {
+
+    // same order as the former Bugs / Vulnerabilities / Code Smells breakdown
+    private static final List<SoftwareQuality> SOFTWARE_QUALITY_ORDER = List.of(
+            SoftwareQuality.RELIABILITY, SoftwareQuality.SECURITY, SoftwareQuality.MAINTAINABILITY);
+
+    // the issue icons are 2x PNGs (see ReportGenerator), shown at 16px to stay sharp on high-DPI screens
+    private static final int SUMMARY_ICON_SIZE = 16;
 
     private final String summaryImageUrl;
     private final String projectKey;
@@ -45,27 +59,22 @@ public final class AnalysisSummary {
     private final List<String> failedQualityGateConditions;
     private final String dashboardUrl;
 
+    private final BigDecimal totalCoverage;
     private final BigDecimal newCoverage;
-    private final BigDecimal coverage;
-    private final String coverageImageUrl;
+    private final UrlIconMetric<BigDecimal> coverage;
 
     private final BigDecimal newDuplications;
-    private final BigDecimal duplications;
-    private final String duplicationsImageUrl;
+    private final UrlIconMetric<BigDecimal> duplications;
 
-    private final long totalIssueCount;
-
-    private final long bugCount;
-    private final String bugImageUrl;
-
-    private final long securityHotspotCount;
-    private final long vulnerabilityCount;
-    private final String vulnerabilityImageUrl;
-
-    private final long codeSmellCount;
-    private final String codeSmellImageUrl;
+    private final UrlIconMetric<Long> newIssues;
+    private final UrlIconMetric<Integer> acceptedIssues;
+    private final UrlIconMetric<Integer> fixedIssues;
+    private final UrlIconMetric<Integer> securityHotspots;
+    private final Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality;
 
     private AnalysisSummary(Builder builder) {
+        this.newIssuesBySoftwareQuality = new EnumMap<>(SoftwareQuality.class);
+        this.newIssuesBySoftwareQuality.putAll(builder.newIssuesBySoftwareQuality);
         this.summaryImageUrl = builder.summaryImageUrl;
         this.projectKey = builder.projectKey;
         this.statusDescription = builder.statusDescription;
@@ -73,19 +82,15 @@ public final class AnalysisSummary {
         this.failedQualityGateConditions = builder.failedQualityGateConditions;
         this.dashboardUrl = builder.dashboardUrl;
         this.newCoverage = builder.newCoverage;
+        this.totalCoverage = builder.totalCoverage;
         this.coverage = builder.coverage;
-        this.coverageImageUrl = builder.coverageImageUrl;
         this.newDuplications = builder.newDuplications;
         this.duplications = builder.duplications;
-        this.duplicationsImageUrl = builder.duplicationsImageUrl;
-        this.totalIssueCount = builder.totalIssueCount;
-        this.bugCount = builder.bugCount;
-        this.bugImageUrl = builder.bugImageUrl;
-        this.securityHotspotCount = builder.securityHotspotCount;
-        this.vulnerabilityCount = builder.vulnerabilityCount;
-        this.vulnerabilityImageUrl = builder.vulnerabilityImageUrl;
-        this.codeSmellCount = builder.codeSmellCount;
-        this.codeSmellImageUrl = builder.codeSmellImageUrl;
+
+        this.securityHotspots = builder.securityHotspots;
+        this.newIssues = builder.newIssues;
+        this.acceptedIssues = builder.acceptedIssues;
+        this.fixedIssues = builder.fixedIssues;
     }
 
     public String getSummaryImageUrl() {
@@ -116,115 +121,115 @@ public final class AnalysisSummary {
         return newCoverage;
     }
 
-    public BigDecimal getCoverage() {
-        return coverage;
+    public BigDecimal getTotalCoverage() {
+        return totalCoverage;
     }
 
-    public String getCoverageImageUrl() {
-        return coverageImageUrl;
+    public UrlIconMetric<BigDecimal> getCoverage() {
+        return coverage;
     }
 
     public BigDecimal getNewDuplications() {
         return newDuplications;
     }
 
-    public BigDecimal getDuplications() {
+    public UrlIconMetric<BigDecimal> getDuplications() {
         return duplications;
     }
 
-    public String getDuplicationsImageUrl() {
-        return duplicationsImageUrl;
+    public UrlIconMetric<Integer> getSecurityHotspots() {
+        return securityHotspots;
     }
 
-    public long getTotalIssueCount() {
-        return totalIssueCount;
+    public UrlIconMetric<Integer> getAcceptedIssues() {
+        return acceptedIssues;
     }
 
-    public long getBugCount() {
-        return bugCount;
+    public UrlIconMetric<Integer> getFixedIssues() {
+        return fixedIssues;
     }
 
-    public String getBugImageUrl() {
-        return bugImageUrl;
+    public UrlIconMetric<Long> getNewIssues() {
+        return newIssues;
     }
 
-    public long getSecurityHotspotCount() {
-        return securityHotspotCount;
-    }
-
-    public long getVulnerabilityCount() {
-        return vulnerabilityCount;
-    }
-
-    public String getVulnerabilityImageUrl() {
-        return vulnerabilityImageUrl;
-    }
-
-    public long getCodeSmellCount() {
-        return codeSmellCount;
-    }
-
-    public String getCodeSmellImageUrl() {
-        return codeSmellImageUrl;
+    public Map<SoftwareQuality, UrlIconMetric<Long>> getNewIssuesBySoftwareQuality() {
+        return newIssuesBySoftwareQuality;
     }
 
     public String format(FormatterFactory formatterFactory) {
         NumberFormat decimalFormat = new DecimalFormat("#0.00", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
 
         List<String> failedConditions = getFailedQualityGateConditions();
+        boolean passed = failedConditions.isEmpty();
 
-        Document document = new Document(
-                new Paragraph(
-                        new Image(getStatusDescription(), getStatusImageUrl(), true)
-                ),
-                failedConditions.isEmpty() ? new Text("") :
-                    new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                            com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
-                            failedConditions.stream().map(Text::new).map(ListItem::new).toArray(ListItem[]::new)),
-                new Heading(1, new Text("Analysis Details")),
-                new Heading(2, new Text(pluralOf(getTotalIssueCount(), "Issue", "Issues"))),
-                new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                        com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.NONE,
-                        new ListItem(
-                                new Image("Bug", getBugImageUrl(), true),
-                                new Text(" ", true),
-                                new Text(pluralOf(getBugCount(), "Bug", "Bugs"))),
-                        new ListItem(
-                                new Image("Vulnerability", getVulnerabilityImageUrl(), true),
-                                new Text(" ", true),
-                                new Text(pluralOf(getVulnerabilityCount() + getSecurityHotspotCount(), "Vulnerability", "Vulnerabilities"))),
-                        new ListItem(
-                                new Image("Code Smell", getCodeSmellImageUrl(), true),
-                                new Text(" ", true),
-                                new Text(pluralOf(getCodeSmellCount(), "Code Smell", "Code Smells")))),
-                new Heading(2, new Text("Coverage and Duplications")),
-                new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
-                        com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.NONE,
-                        new ListItem(
-                                new Image("Coverage", getCoverageImageUrl()),
-                                new Text(" ", true),
-                                new Text(
-                                        Optional.ofNullable(getNewCoverage())
-                                            .map(decimalFormat::format)
-                                            .map(i -> i + "% Coverage")
-                                            .orElse("No coverage information")
-                                        + " (" + decimalFormat.format(Optional.ofNullable(getCoverage()).orElse(BigDecimal.valueOf(0))) + "% Estimated after merge)")),
-                        new ListItem(
-                                new Image("Duplications", getDuplicationsImageUrl()),
-                                new Text(" ", true),
-                                new Text(
-                                        Optional.ofNullable(newDuplications)
-                                            .map(decimalFormat::format)
-                                            .map(i -> i + "% Duplicated Code")
-                                            .orElse("No duplication information")
-                                        + " (" + decimalFormat.format(duplications) + "% Estimated after merge)"))),
-                new Paragraph(new Link(getDashboardUrl(), new Text("View in SonarQube"))));
+        List<Node> nodes = new ArrayList<>();
+        nodes.add(new Heading(3, new Image(getStatusDescription(), getStatusImageUrl()),
+            new Text(" "),
+            new Text(passed ? "Quality Gate passed" : "Quality Gate failed")));
+        if (!passed) {
+            nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+                com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+                failedConditions.stream()
+                    .map(Text::new)
+                    .map(ListItem::new)
+                    .toArray(ListItem[]::new)));
+        }
 
-        return formatterFactory.documentFormatter().format(document);
+        List<ListItem> issueItems = new ArrayList<>();
+        issueItems.add(new ListItem(new Link(getNewIssues().getUrl(), summaryIcon("New Issues", getNewIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getNewIssues().getValue(), "New Issue", "New Issues")))));
+        for (SoftwareQuality softwareQuality : SOFTWARE_QUALITY_ORDER) {
+            UrlIconMetric<Long> metric = getNewIssuesBySoftwareQuality().get(softwareQuality);
+            if (metric != null) {
+                String label = softwareQualityLabel(softwareQuality);
+                issueItems.add(new ListItem(new Link(metric.getUrl(), summaryIcon(label, metric.getIconUrl()), new Text(" "), new Text(pluralOf(metric.getValue(), label + " Issue", label + " Issues")))));
+            }
+        }
+        issueItems.add(new ListItem(new Link(getFixedIssues().getUrl(), new Image("Fixed Issues", getFixedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getFixedIssues().getValue(), "Fixed Issue", "Fixed Issues")))));
+        issueItems.add(new ListItem(new Link(getAcceptedIssues().getUrl(), new Image("Accepted Issues", getAcceptedIssues().getIconUrl()), new Text(" "), new Text(pluralOf(getAcceptedIssues().getValue(), "Accepted Issue", "Accepted Issues")))));
+
+        nodes.add(new Heading(4, new Text("Issues")));
+        nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+            com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+            issueItems.toArray(ListItem[]::new)));
+        nodes.add(new Heading(4, new Text("Measures")));
+        nodes.add(new com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List(
+            com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.List.Style.BULLET,
+            new ListItem(new Link(getSecurityHotspots().getUrl(), new Image("Security Hotspots", getSecurityHotspots().getIconUrl()), new Text(" "), new Text(pluralOf(getSecurityHotspots().getValue(), "Security Hotspot", "Security Hotspots")))),
+            new ListItem(new Link(getCoverage().getUrl(), new Image("Coverage", getCoverage().getIconUrl()), new Text(" "), new Text(
+                Optional.ofNullable(getNewCoverage())
+                    .map(decimalFormat::format)
+                    .map(i -> i + "% Coverage")
+                    .orElse("No data about coverage")
+                    + Optional.ofNullable(getCoverage().getValue())
+                    .map(decimalFormat::format)
+                    .map( i -> " (" + i + "% Estimated after merge)")
+                    .orElse("")))),
+            new ListItem(new Link(getDuplications().getUrl(), new Image("Duplications", getDuplications().getIconUrl()), new Text(" "), new Text(Optional.ofNullable(getNewDuplications())
+                .map(decimalFormat::format)
+                .map(i -> i + "% Duplicated Code")
+                .orElse("No data about duplications")
+                + Optional.ofNullable(getDuplications().getValue())
+                .map(decimalFormat::format)
+                .map(i -> " (" + i + "% Estimated after merge)")
+                .orElse(""))))));
+        nodes.add(new Paragraph(new Bold(new Text("Project ID:")), new Text(" "), new Text(getProjectKey())));
+        nodes.add(new Paragraph(new Link(getDashboardUrl(), new Text("View in SonarQube"))));
+
+        return formatterFactory.documentFormatter().format(new Document(nodes.toArray(Node[]::new)));
     }
 
     private static String pluralOf(long value, String singleLabel, String multiLabel) {
         return value + " " + (1 == value ? singleLabel : multiLabel);
+    }
+
+    private static Image summaryIcon(String altText, String source) {
+        return new Image(altText, source, SUMMARY_ICON_SIZE);
+    }
+
+    private static String softwareQualityLabel(SoftwareQuality softwareQuality) {
+        String name = softwareQuality.name();
+        return name.charAt(0) + name.substring(1).toLowerCase(Locale.ROOT);
     }
 
     public static Builder builder() {
@@ -242,24 +247,17 @@ public final class AnalysisSummary {
         private String dashboardUrl;
 
         private BigDecimal newCoverage;
-        private BigDecimal coverage;
-        private String coverageImageUrl;
+        private BigDecimal totalCoverage;
+        private UrlIconMetric<BigDecimal> coverage;
 
         private BigDecimal newDuplications;
-        private BigDecimal duplications;
-        private String duplicationsImageUrl;
+        private UrlIconMetric<BigDecimal> duplications;
 
-        private long totalIssueCount;
-
-        private long bugCount;
-        private String bugImageUrl;
-
-        private long securityHotspotCount;
-        private long vulnerabilityCount;
-        private String vulnerabilityImageUrl;
-
-        private long codeSmellCount;
-        private String codeSmellImageUrl;
+        private UrlIconMetric<Long> newIssues;
+        private UrlIconMetric<Integer> fixedIssues;
+        private UrlIconMetric<Integer> acceptedIssues;
+        private UrlIconMetric<Integer> securityHotspots;
+        private Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality = Map.of();
 
         private Builder() {
             super();
@@ -300,13 +298,13 @@ public final class AnalysisSummary {
             return this;
         }
 
-        public Builder withCoverage(BigDecimal coverage) {
-            this.coverage = coverage;
+        public Builder withTotalCoverage(BigDecimal totalCoverage) {
+            this.totalCoverage = totalCoverage;
             return this;
         }
 
-        public Builder withCoverageImageUrl(String coverageImageUrl) {
-            this.coverageImageUrl = coverageImageUrl;
+        public Builder withCoverage(UrlIconMetric<BigDecimal> coverage) {
+            this.coverage = coverage;
             return this;
         }
 
@@ -315,58 +313,63 @@ public final class AnalysisSummary {
             return this;
         }
 
-        public Builder withDuplications(BigDecimal duplications) {
+        public Builder withDuplications(UrlIconMetric<BigDecimal> duplications) {
             this.duplications = duplications;
             return this;
         }
 
-        public Builder withDuplicationsImageUrl(String duplicationsImageUrl) {
-            this.duplicationsImageUrl = duplicationsImageUrl;
+        public Builder withSecurityHotspots(UrlIconMetric<Integer> securityHotspots) {
+            this.securityHotspots = securityHotspots;
             return this;
         }
 
-        public Builder withTotalIssueCount(long totalIssueCount) {
-            this.totalIssueCount = totalIssueCount;
+        public Builder withNewIssues(UrlIconMetric<Long> newIssues) {
+            this.newIssues = newIssues;
             return this;
         }
 
-        public Builder withBugCount(long bugCount) {
-            this.bugCount = bugCount;
+        public Builder withFixedIssues(UrlIconMetric<Integer> fixedIssues) {
+            this.fixedIssues = fixedIssues;
             return this;
         }
 
-        public Builder withBugImageUrl(String bugImageUrl) {
-            this.bugImageUrl = bugImageUrl;
+        public Builder withAcceptedIssues(UrlIconMetric<Integer> acceptedIssues) {
+            this.acceptedIssues = acceptedIssues;
             return this;
         }
 
-        public Builder withSecurityHotspotCount(long securityHotspotCount) {
-            this.securityHotspotCount = securityHotspotCount;
-            return this;
-        }
-
-        public Builder withVulnerabilityCount(long vulnerabilityCount) {
-            this.vulnerabilityCount = vulnerabilityCount;
-            return this;
-        }
-
-        public Builder withVulnerabilityImageUrl(String vulnerabilityImageUrl) {
-            this.vulnerabilityImageUrl = vulnerabilityImageUrl;
-            return this;
-        }
-
-        public Builder withCodeSmellCount(long codeSmellCount) {
-            this.codeSmellCount = codeSmellCount;
-            return this;
-        }
-
-        public Builder withCodeSmellImageUrl(String codeSmellImageUrl) {
-            this.codeSmellImageUrl = codeSmellImageUrl;
+        public Builder withNewIssuesBySoftwareQuality(Map<SoftwareQuality, UrlIconMetric<Long>> newIssuesBySoftwareQuality) {
+            this.newIssuesBySoftwareQuality = newIssuesBySoftwareQuality;
             return this;
         }
 
         public AnalysisSummary build() {
             return new AnalysisSummary(this);
+        }
+    }
+
+    public static class UrlIconMetric<T extends Number> {
+
+        private final String url;
+        private final String iconUrl;
+        private final T value;
+
+        public UrlIconMetric(String url, String iconUrl, T value) {
+            this.url = url;
+            this.iconUrl = iconUrl;
+            this.value = value;
+        }
+
+        public String getUrl() {
+            return url;
+        }
+
+        public String getIconUrl() {
+            return iconUrl;
+        }
+
+        public T getValue() {
+            return value;
         }
     }
 

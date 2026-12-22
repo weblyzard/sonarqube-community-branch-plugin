@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020 Michael Clarke
+ * Copyright (C) 2020-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,7 +18,7 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce;
 
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.sonar.ce.task.projectanalysis.analysis.Branch;
 import org.sonar.ce.task.projectanalysis.analysis.MutableAnalysisMetadataHolder;
 import org.sonar.ce.task.projectanalysis.component.BranchLoaderDelegate;
@@ -29,7 +29,6 @@ import org.sonar.db.component.BranchType;
 import org.sonar.scanner.protocol.output.ScannerReport;
 import org.sonar.server.project.Project;
 
-import javax.annotation.Nonnull;
 import java.util.Optional;
 
 /**
@@ -46,7 +45,7 @@ public class CommunityBranchLoaderDelegate implements BranchLoaderDelegate {
     }
 
     @Override
-    public void load(@Nonnull ScannerReport.Metadata metadata) {
+    public void load(ScannerReport.Metadata metadata) {
         Branch branch = load(metadata, metadataHolder.getProject(), dbClient);
 
         metadataHolder.setBranch(branch);
@@ -74,13 +73,11 @@ public class CommunityBranchLoaderDelegate implements BranchLoaderDelegate {
                 targetBranchName = targetBranch;
             }
 
-            if (ScannerReport.Metadata.BranchType.PULL_REQUEST == branchType) {
-                return createPullRequest(metadata, dbClient, branchName, projectUuid, targetBranch, targetBranchName);
-            } else if (ScannerReport.Metadata.BranchType.BRANCH == branchType) {
-                return createBranch(dbClient, branchName, projectUuid, targetBranch);
-            } else {
-                throw new IllegalStateException(String.format("Invalid branch type '%s'", branchType.name()));
-            }
+            return switch (branchType) {
+                case PULL_REQUEST -> createPullRequest(metadata, dbClient, branchName, projectUuid, targetBranch, targetBranchName);
+                case BRANCH -> createBranch(dbClient, branchName, projectUuid, targetBranch);
+                default -> throw new IllegalStateException(String.format("Invalid branch type '%s'", branchType.name()));
+            };
         }
     }
 
@@ -102,7 +99,12 @@ public class CommunityBranchLoaderDelegate implements BranchLoaderDelegate {
     private static Branch createBranch(DbClient dbClient, String branchName, String projectUuid, String targetBranch) {
         String targetUuid;
         if (null == targetBranch) {
-            targetUuid = projectUuid;
+            Optional<BranchDto> branchDto = findBranchByKey(projectUuid, branchName, dbClient);
+            if (branchDto.isPresent()) {
+                targetUuid = branchDto.get().getUuid();
+            } else {
+                throw new IllegalStateException(String.format("There is no main branch for project '%s'", projectUuid));
+            }
         } else {
             Optional<BranchDto> branchDto = findBranchByKey(projectUuid, targetBranch, dbClient);
             if (branchDto.isPresent()) {
@@ -119,7 +121,7 @@ public class CommunityBranchLoaderDelegate implements BranchLoaderDelegate {
 
     private static Optional<BranchDto> findBranchByUuid(String projectUuid, DbClient dbClient) {
         try (DbSession dbSession = dbClient.openSession(false)) {
-            return dbClient.branchDao().selectByUuid(dbSession, projectUuid);
+            return dbClient.branchDao().selectMainBranchByProjectUuid(dbSession, projectUuid);
         }
     }
 

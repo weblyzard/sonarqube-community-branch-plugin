@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Markus Heberling, Michael Clarke
+ * Copyright (C) 2020-2026 Markus Heberling, Michael Clarke, Sebastiaan Speck
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -17,6 +17,25 @@
  *
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest.azuredevops;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.sonar.api.ce.posttask.QualityGate;
+import org.sonar.ce.task.projectanalysis.scm.ScmInfoRepository;
+import org.sonar.db.alm.setting.ALM;
+import org.sonar.db.alm.setting.AlmSettingDto;
+import org.sonar.db.alm.setting.ProjectAlmSettingDto;
+import org.sonar.db.protobuf.DbIssues;
 
 import com.github.mc1arke.sonarqube.plugin.almclient.azuredevops.AzureDevopsClient;
 import com.github.mc1arke.sonarqube.plugin.almclient.azuredevops.AzureDevopsClientFactory;
@@ -36,34 +55,16 @@ import com.github.mc1arke.sonarqube.plugin.almclient.azuredevops.model.mappers.G
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.AnalysisDetails;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.DiscussionAwarePullRequestDecorator;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.PostAnalysisIssueVisitor;
-import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.PostAnalysisIssueVisitor.ComponentIssue;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.PullRequestBuildStatusDecorator;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup.MarkdownFormatterFactory;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.AnalysisIssueSummary;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.AnalysisSummary;
 import com.github.mc1arke.sonarqube.plugin.ce.pullrequest.report.ReportGenerator;
-import org.apache.commons.lang.StringUtils;
-import org.sonar.api.ce.posttask.QualityGate;
-import org.sonar.api.utils.log.Logger;
-import org.sonar.api.utils.log.Loggers;
-import org.sonar.ce.task.projectanalysis.scm.ScmInfoRepository;
-import org.sonar.db.alm.setting.ALM;
-import org.sonar.db.alm.setting.AlmSettingDto;
-import org.sonar.db.alm.setting.ProjectAlmSettingDto;
-import org.sonar.db.protobuf.DbIssues;
+import tools.jackson.core.JacksonException;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.Collections;
-import java.util.List;
-import java.util.Optional;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestDecorator<AzureDevopsClient, PullRequest, String, CommentThread, Comment> implements PullRequestBuildStatusDecorator {
 
-public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestDecorator<AzureDevopsClient, PullRequest, Void, CommentThread, Comment> implements PullRequestBuildStatusDecorator {
-
-    private static final Logger logger = Loggers.get(AzureDevOpsPullRequestDecorator.class);
+    private static final Logger logger = LoggerFactory.getLogger(AzureDevOpsPullRequestDecorator.class);
     private static final Pattern NOTE_MARKDOWN_LEGACY_SEE_LINK_PATTERN = Pattern.compile("^\\[See in SonarQube]\\((.*?)\\)$");
     private final AzureDevopsClientFactory azureDevopsClientFactory;
     private final MarkdownFormatterFactory markdownFormatterFactory;
@@ -79,6 +80,11 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
     @Override
     public List<ALM> alm() {
         return Collections.singletonList(ALM.AZURE_DEVOPS);
+    }
+
+    @Override
+    protected boolean isInlineCommentsEnabled(ProjectAlmSettingDto projectAlmSettingDto) {
+        return Objects.requireNonNullElse(projectAlmSettingDto.getInlineAnnotationsEnabled(), true);
     }
 
     @Override
@@ -110,14 +116,20 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
         String repositoryName = Optional.ofNullable(StringUtils.trimToNull(projectAlmSettingDto.getAlmRepo())).orElseThrow(() -> new IllegalStateException("Repository name must be provided"));
         try {
             return client.retrievePullRequest(projectName, repositoryName, pullRequestId);
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not retrieve Pull Request details", ex);
         }
     }
 
     @Override
-    protected Void getCurrentUser(AzureDevopsClient client) {
-        return null;
+    protected String getCurrentUser(AzureDevopsClient client) {
+        try {
+            return client.getConnectionData().getAuthenticatedUser().getId();
+        } catch (Exception e) {
+            logger.warn("Could not retrieve authenticated user", e);
+            // historically we didn't handle users here so always returned null. This is a fallback to that behaviour.
+            return null;
+        }
     }
 
     @Override
@@ -125,24 +137,38 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
         try {
             return client.getPullRequestCommits(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId()).stream()
                     .map(Commit::getCommitId)
-                    .collect(Collectors.toList());
-        } catch (IOException ex) {
+                    .toList();
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not retrieve commit details for Pull Request", ex);
         }
     }
 
     @Override
-    protected void submitPipelineStatus(AzureDevopsClient client, PullRequest pullRequest, AnalysisDetails analysis, AnalysisSummary analysisSummary) {
+    protected void submitPipelineStatus(AzureDevopsClient client, PullRequest pullRequest, AnalysisDetails analysis, AnalysisSummary analysisSummary, ProjectAlmSettingDto projectAlmSettingDto) {
         try {
+            String projectName = pullRequest.getRepository().getProject().getName();
+            String repositoryName = pullRequest.getRepository().getName();
+            int pullRequestId = pullRequest.getId();
+
+            int iterationId = pullRequest.doesSupportIterations()
+                    ? client.retrievePullRequestIterationIdForCommit(projectName, repositoryName, pullRequestId, analysis.getCommitSha())
+                    : 1;
+
+            String description = analysis.getQualityGateStatus() == QualityGate.Status.OK ? "Quality Gate passed" : "Quality Gate failed";
+
+            boolean isMonorepo = Boolean.TRUE.equals(projectAlmSettingDto.getMonorepo());
+            String contextName = "quality gate" + (isMonorepo ? " - " + analysis.getAnalysisProjectKey() : "");
+
             GitPullRequestStatus gitPullRequestStatus = new GitPullRequestStatus(
                     GitStatusStateMapper.toGitStatusState(analysis.getQualityGateStatus()),
-                    String.format("SonarQube Quality Gate - %s (%s)", analysis.getAnalysisProjectName(), analysis.getAnalysisProjectKey()),
-                    new GitStatusContext("sonarqube/qualitygate", analysis.getAnalysisProjectKey()),
-                    analysisSummary.getDashboardUrl()
+                    description,
+                    new GitStatusContext("SonarQube", contextName),
+                    analysisSummary.getDashboardUrl(),
+                    iterationId
             );
 
-            client.submitPullRequestStatus(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), gitPullRequestStatus);
-        } catch (IOException ex) {
+            client.submitPullRequestStatus(projectName, repositoryName, pullRequestId, gitPullRequestStatus);
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not update pipeline status in Gitlab", ex);
         }
     }
@@ -155,18 +181,18 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
         try {
             CreateCommentRequest comment = new CreateCommentRequest(analysisIssueSummary.format(markdownFormatterFactory));
             CommentPosition fileStart = new CommentPosition(
-                    location.getTextRange().getEndLine(),
-                    location.getTextRange().getEndOffset() + 1
-            );
-            CommentPosition fileEnd = new CommentPosition(
                     location.getTextRange().getStartLine(),
                     location.getTextRange().getStartOffset() + 1
+            );
+            CommentPosition fileEnd = new CommentPosition(
+                    location.getTextRange().getEndLine(),
+                    location.getTextRange().getEndOffset() + 1
             );
             String file = filePath.startsWith("/") ? filePath : "/" + filePath;
             CommentThreadContext commentThreadContext = new CommentThreadContext(file, fileStart, fileEnd);
             CreateCommentThreadRequest thread = new CreateCommentThreadRequest(commentThreadContext, Collections.singletonList(comment), CommentThreadStatus.ACTIVE);
             client.createThread(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), thread);
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not submit commit comment to Azure Devops", ex);
         }
     }
@@ -181,7 +207,7 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
             if (analysis.getQualityGateStatus() == QualityGate.Status.OK) {
                 client.resolvePullRequestThread(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), summaryComment.getId());
             }
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not submit summary comment to Azure Devops", ex);
         }
     }
@@ -189,14 +215,14 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
     protected List<CommentThread> getDiscussions(AzureDevopsClient client, PullRequest pullRequest) {
         try {
             return client.retrieveThreads(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId());
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not retrieve discussions from Azure Devops", ex);
         }
     }
 
     @Override
-    protected boolean isNoteFromCurrentUser(Comment note, Void user) {
-        return true;
+    protected boolean isNoteFromCurrentUser(Comment note, String user) {
+        return note.getAuthor().getId().equals(user);
     }
 
     @Override
@@ -223,22 +249,28 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
     protected void addNoteToDiscussion(AzureDevopsClient client, CommentThread discussion, PullRequest pullRequest, String note) {
         try {
             client.addCommentToThread(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), discussion.getId(), new CreateCommentRequest(note));
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not add note to Pull Request comment thread on Azure Devops", ex);
         }
-    }
-
-    @Override
-    protected void deleteDiscussionNote(AzureDevopsClient client, CommentThread discussion, PullRequest pullRequest, Comment note) {
-        throw new IllegalStateException("This is not implemented for Azure Devops.");
     }
 
     @Override
     protected void resolveDiscussion(AzureDevopsClient client, CommentThread discussion, PullRequest pullRequest) {
         try {
             client.resolvePullRequestThread(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), discussion.getId());
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not resolve Pull Request comment thread on Azure Devops", ex);
+        }
+    }
+
+    @Override
+    protected void deleteDiscussion(AzureDevopsClient client, CommentThread discussion, PullRequest pullRequest, List<Comment> notesForDiscussion) {
+        try {
+            for (Comment note : notesForDiscussion) {
+                client.deletePullRequestThreadComment(pullRequest.getRepository().getProject().getName(), pullRequest.getRepository().getName(), pullRequest.getId(), discussion.getId(), note.getId());
+            }
+        } catch (IOException | JacksonException ex) {
+            throw new IllegalStateException("Could not delete Pull Request comment thread on Azure Devops", ex);
         }
     }
 
@@ -249,23 +281,6 @@ public class AzureDevOpsPullRequestDecorator extends DiscussionAwarePullRequestD
             return issueIdentifier;
         }
         return parseIssueDetails(client, note, "See in SonarQube", NOTE_MARKDOWN_LEGACY_SEE_LINK_PATTERN);
-    }
-
-    @Override
-    protected void unresolveDiscussion(AzureDevopsClient client, CommentThread discussion, PullRequest pullRequest) {
-        throw new IllegalStateException("This is not implemented for Azure Devops.");
-    }
-
-    @Override
-    protected void updateCommitNoteForIssue(AzureDevopsClient client, PullRequest pullRequest, CommentThread discussion,
-            Comment note, ComponentIssue issue, AnalysisDetails analysis, AnalysisIssueSummary analysisIssueSummary) {
-        throw new IllegalStateException("This is not implemented for Azure Devops.");
-    }
-
-    @Override
-    protected void updateNoteInDiscussion(AzureDevopsClient client, CommentThread discussion, Comment note,
-            PullRequest pullRequest, String newNoteContent) {
-        throw new IllegalStateException("This is not implemented for Azure Devops.");
     }
 
 }

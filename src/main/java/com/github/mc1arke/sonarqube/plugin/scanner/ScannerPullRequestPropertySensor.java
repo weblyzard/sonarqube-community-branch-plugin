@@ -56,8 +56,8 @@ public class ScannerPullRequestPropertySensor implements Sensor {
                 v -> sensorContext.addContextProperty(GitlabMergeRequestDecorator.PULLREQUEST_GITLAB_PIPELINE_ID, v));
 
         // Handle new project configuration options to allow disabling of issue and/or summary discussion creation
-        toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_ALLOWED_RULE_TYPES);
-        toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_MINIMUM_ISSUE_SEVERITY);
+        toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_ALLOWED_SOFTWARE_QUALITIES);
+        toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_MINIMUM_IMPACT_SEVERITY);
         toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_ISSUE_DISCUSSION_THRESHOLD);
         toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_DISABLE_ANALYSIS_SUMMARY);
         toContextPropertyIfPresent(sensorContext, CommunityBranchPlugin.PR_DELETE_ANALYSIS_SUMMARY);

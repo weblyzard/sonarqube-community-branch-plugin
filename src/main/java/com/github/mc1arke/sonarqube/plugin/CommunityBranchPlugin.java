@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Michael Clarke
+ * Copyright (C) 2020-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -20,15 +20,12 @@ package com.github.mc1arke.sonarqube.plugin;
 
 import java.util.List;
 
-import com.github.mc1arke.sonarqube.plugin.almclient.DefaultLinkHeaderReader;
 import com.github.mc1arke.sonarqube.plugin.almclient.azuredevops.DefaultAzureDevopsClientFactory;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.DefaultBitbucketClientFactory;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.HttpClientBuilderFactory;
-import com.github.mc1arke.sonarqube.plugin.almclient.github.DefaultGithubClientFactory;
-import com.github.mc1arke.sonarqube.plugin.almclient.github.v3.DefaultUrlConnectionProvider;
-import com.github.mc1arke.sonarqube.plugin.almclient.github.v3.RestApplicationAuthenticationProvider;
-import com.github.mc1arke.sonarqube.plugin.almclient.github.v4.DefaultGraphqlProvider;
+import com.github.mc1arke.sonarqube.plugin.almclient.github.GithubClientFactory;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.DefaultGitlabClientFactory;
+import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.DefaultLinkHeaderReader;
 import com.github.mc1arke.sonarqube.plugin.ce.CommunityReportAnalysisComponentProvider;
 import com.github.mc1arke.sonarqube.plugin.scanner.BranchConfigurationFactory;
 import com.github.mc1arke.sonarqube.plugin.scanner.CommunityBranchConfigurationLoader;
@@ -59,15 +56,16 @@ import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.binding.action.
 import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.pullrequest.PullRequestWs;
 import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.pullrequest.action.DeleteAction;
 import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.pullrequest.action.ListAction;
-
+import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.support.SupportWs;
+import com.github.mc1arke.sonarqube.plugin.server.pullrequest.ws.support.action.InfoWsAction;
 import org.sonar.api.CoreProperties;
 import org.sonar.api.Plugin;
 import org.sonar.api.PropertyType;
 import org.sonar.api.SonarQubeSide;
 import org.sonar.api.config.PropertyDefinition;
-import org.sonar.api.resources.Qualifiers;
-import org.sonar.api.rule.Severity;
-import org.sonar.api.rules.RuleType;
+import org.sonar.api.config.PropertyDefinition.ConfigScope;
+import org.sonar.api.issue.impact.Severity;
+import org.sonar.api.issue.impact.SoftwareQuality;
 import org.sonar.core.config.PurgeConstants;
 import org.sonar.core.extension.CoreExtension;
 
@@ -83,12 +81,12 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
 
     public static final String IMAGE_URL_BASE = "com.github.mc1arke.sonarqube.plugin.branch.image-url-base";
 
-    // only list certain rule types as comments
-    public static final String PR_ALLOWED_RULE_TYPES =
-            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.ruleType";
-    // minimum issue severity for an issue to trigger a comment
-    public static final String PR_MINIMUM_ISSUE_SEVERITY =
-            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.minimumIssueSeverity";
+    // only add comments for issues impacting one of these software qualities
+    public static final String PR_ALLOWED_SOFTWARE_QUALITIES =
+            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.softwareQuality";
+    // minimum impact severity for an issue to trigger a comment
+    public static final String PR_MINIMUM_IMPACT_SEVERITY =
+            "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.filter.minimumImpactSeverity";
     // maximum number of issues to add
     public static final String PR_ISSUE_DISCUSSION_THRESHOLD =
             "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.issueDiscussionThreshold";
@@ -112,12 +110,12 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
     public static final String PR_DISABLE_ANALYSIS_PIPELINE_STATUS =
             "com.github.mc1arke.sonarqube.plugin.branch.pullrequest.pipelinestatus.disable";
 
-    // list of available rule types
-    public static final List<String> PR_RULE_TYPES_LIST = List.of(
-            RuleType.BUG.name(), RuleType.VULNERABILITY.name(), RuleType.SECURITY_HOTSPOT.name(), RuleType.CODE_SMELL.name());
-    // (sorted) list of available severities
-    public static final List<String> PR_SEVERITIES_LIST = List.of(
-            Severity.INFO, Severity.MINOR, Severity.MAJOR, Severity.CRITICAL, Severity.BLOCKER);
+    // list of available software qualities
+    public static final List<SoftwareQuality> PR_SOFTWARE_QUALITIES_LIST = List.of(
+            SoftwareQuality.SECURITY, SoftwareQuality.RELIABILITY, SoftwareQuality.MAINTAINABILITY);
+    // list of available impact severities, from lowest to highest
+    public static final List<Severity> PR_IMPACT_SEVERITIES_LIST = List.of(
+            Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.BLOCKER);
     // threshold value for unlimited comments
     public static final long PR_ISSUE_DISCUSSION_THRESHOLD_UNLIMITED = -1L;
     // threshold value for no comments
@@ -146,11 +144,8 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                     PullRequestWs.class,
 
                     GithubValidator.class,
-                    DefaultGraphqlProvider.class,
-                    DefaultGithubClientFactory.class,
+                    GithubClientFactory.class,
                     DefaultLinkHeaderReader.class,
-                    DefaultUrlConnectionProvider.class,
-                    RestApplicationAuthenticationProvider.class,
                     HttpClientBuilderFactory.class,
                     DefaultBitbucketClientFactory.class,
                     BitbucketValidator.class,
@@ -158,6 +153,9 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                     DefaultGitlabClientFactory.class,
                     DefaultAzureDevopsClientFactory.class,
                     AzureDevopsValidator.class,
+
+                    InfoWsAction.class,
+                    SupportWs.class,
 
                 /* org.sonar.db.purge.PurgeConfiguration uses the value for the this property if it's configured, so it only
                 needs to be specified here, but doesn't need any additional classes to perform the relevant purge/cleanup
@@ -186,7 +184,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                                           .subCategory(CoreProperties.SUBCATEGORY_BRANCHES_AND_PULL_REQUESTS)
                                           .multiValues(true)
                                           .defaultValue("main,master,develop,trunk")
-                                          .onQualifiers(Qualifiers.PROJECT)
+                                          .onConfigScopes(ConfigScope.PROJECT)
                                           .index(2)
                                           .build()
 
@@ -199,7 +197,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(IMAGE_URL_BASE)
                                           .category(CoreProperties.CATEGORY_GENERAL)
                                           .subCategory(CoreProperties.SUBCATEGORY_GENERAL)
-                                          .onQualifiers(Qualifiers.APP)
+                                          .onConfigScopes(ConfigScope.APP)
                                           .name("Images base URL")
                                           .description("Base URL used to load the images for the PR comments (please use this only if images are not displayed properly).")
                                           .type(PropertyType.STRING)
@@ -207,29 +205,31 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
                 MonoRepoFeature.class);
 
             int index = 1;
-            // only add issue comments for these rule types
-            context.addExtensions(PropertyDefinition.builder(PR_ALLOWED_RULE_TYPES)
+            // only add issue comments for issues impacting these software qualities
+            context.addExtensions(PropertyDefinition.builder(PR_ALLOWED_SOFTWARE_QUALITIES)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
-                    .onQualifiers(Qualifiers.PROJECT)
-                    .name("Rule types to add comments for")
-                    .description("Rule types for issue discussion thread creation (empty: all allowed) (Gitlab and Azure DevOps only).")
+                    .onConfigScopes(ConfigScope.PROJECT)
+                    .name("Software qualities to add comments for")
+                    .description("Only create issue discussion threads for issues impacting one of these software qualities "
+                            + "with at least the minimum impact severity (empty: all allowed) (Gitlab and Azure DevOps only).")
                     .type(PropertyType.SINGLE_SELECT_LIST)
-                    .options(PR_RULE_TYPES_LIST)
+                    .options(PR_SOFTWARE_QUALITIES_LIST.stream().map(Enum::name).toList())
                     .multiValues(true)
                     .index(index++)
                     .build());
 
-            // only add issue comments if issue has a minimum severity
-            context.addExtensions(PropertyDefinition.builder(PR_MINIMUM_ISSUE_SEVERITY)
+            // only add issue comments if issue has a minimum impact severity
+            context.addExtensions(PropertyDefinition.builder(PR_MINIMUM_IMPACT_SEVERITY)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
-                    .onQualifiers(Qualifiers.PROJECT)
-                    .name("Minimum issue severity for comment")
-                    .description("Minimum level of severity required for issue discussion thread creation (Gitlab and Azure DevOps only).")
+                    .onConfigScopes(ConfigScope.PROJECT)
+                    .name("Minimum impact severity for comment")
+                    .description("Minimum impact severity required for issue discussion thread creation. Issues without "
+                            + "impacts only get a discussion thread if no filter is set (Gitlab and Azure DevOps only).")
                     .type(PropertyType.SINGLE_SELECT_LIST)
-                    .options(PR_SEVERITIES_LIST)
-                    .defaultValue(Severity.INFO)
+                    .options(PR_IMPACT_SEVERITIES_LIST.stream().map(Enum::name).toList())
+                    .defaultValue(Severity.INFO.name())
                     .index(index++)
                     .build());
 
@@ -237,7 +237,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_ISSUE_DISCUSSION_THRESHOLD)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Maximum number of issue comments")
                     .description("Maximum number of issues for which discussion threads will be created ("
                             + PR_ISSUE_DISCUSSION_THRESHOLD_UNLIMITED + ": unlimited, "
@@ -251,9 +251,9 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_DELETE_RESOLVED_DISCUSSIONS)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Delete resolved issues")
-                    .description("Delete issue discussion threads instead of resolving them (Gitlab only).")
+                    .description("Delete issue discussion threads instead of resolving them (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)
                     .defaultValue(String.valueOf(false))
                     .index(index++)
@@ -263,7 +263,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_REOPEN_RESOLVED_DISCUSSIONS)
                     .category(getName())
                     .subCategory(SUBCATEGORY_INDIVIDUAL_DISCUSSIONS)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Reopen resolved issues")
                     .description("Reopen resolved issues if issue is still pending (Gitlab only).")
                     .type(PropertyType.BOOLEAN)
@@ -275,7 +275,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_DISABLE_ANALYSIS_SUMMARY)
                     .category(getName())
                     .subCategory(SUBCATEGORY_SUMMARY)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Disable analysis summary")
                     .description("Disable analysis summary discussion thread creation (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)
@@ -287,11 +287,11 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_DELETE_ANALYSIS_SUMMARY)
                     .category(getName())
                     .subCategory(SUBCATEGORY_SUMMARY)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Delete summaries")
-                    .description("Delete summary discussion threads instead of resolving them (Gitlab only).")
+                    .description("Delete outdated summary discussion threads instead of resolving them (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)
-                    .defaultValue(String.valueOf(false))
+                    .defaultValue(String.valueOf(true))
                     .index(index++)
                     .build());
 
@@ -299,7 +299,7 @@ public class CommunityBranchPlugin implements Plugin, CoreExtension {
             context.addExtensions(PropertyDefinition.builder(PR_DISABLE_ANALYSIS_PIPELINE_STATUS)
                     .category(getName())
                     .subCategory(SUBCATEGORY_PIPELINE)
-                    .onQualifiers(Qualifiers.PROJECT)
+                    .onConfigScopes(ConfigScope.PROJECT)
                     .name("Disable analysis pipeline status")
                     .description("Disable analysis pipeline status creation (Gitlab and Azure DevOps only).")
                     .type(PropertyType.BOOLEAN)

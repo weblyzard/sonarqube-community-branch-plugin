@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022 Michael Clarke
+ * Copyright (C) 2022-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,6 +19,7 @@
 package com.github.mc1arke.sonarqube.plugin.scanner;
 
 import org.junit.jupiter.api.Test;
+import org.sonar.api.utils.MessageException;
 import org.sonar.scanner.scan.branch.BranchConfiguration;
 import org.sonar.scanner.scan.branch.BranchInfo;
 import org.sonar.scanner.scan.branch.BranchType;
@@ -34,7 +35,7 @@ class BranchConfigurationFactoryTest {
 
     @Test
     void shouldReturnBranchWithNoTargetIfNoProjectBranchesExist() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(true);
 
         BranchConfigurationFactory underTest = new BranchConfigurationFactory();
@@ -45,7 +46,7 @@ class BranchConfigurationFactoryTest {
 
     @Test
     void shouldReturnBranchWithDefaultReferenceIfSpecifiedBranchDoesNotExist() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(false);
         when(projectBranches.defaultBranchName()).thenReturn("default");
         when(projectBranches.get(any())).thenReturn(null);
@@ -58,10 +59,11 @@ class BranchConfigurationFactoryTest {
 
     @Test
     void shouldReturnBranchWithSelfReferenceIfSpecifiedBranchDoesExist() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(false);
         when(projectBranches.defaultBranchName()).thenReturn("default");
-        when(projectBranches.get(any())).thenReturn(mock(BranchInfo.class));
+        BranchInfo branchInfo = mock();
+        when(projectBranches.get(any())).thenReturn(branchInfo);
 
         BranchConfigurationFactory underTest = new BranchConfigurationFactory();
         BranchConfiguration actual = underTest.createBranchConfiguration("branch", projectBranches);
@@ -70,19 +72,70 @@ class BranchConfigurationFactoryTest {
     }
 
     @Test
-    void shouldReturnPullRequestWithNoTargetIfNoProjectBranchesExist() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+    void shouldThrowErrorIfAttemptingToCreatePullRequestWithNoTargetIfNoProjectBranchesExist() {
+        ProjectBranches projectBranches = mock();
+        when(projectBranches.isEmpty()).thenReturn(true);
+        when(projectBranches.defaultBranchName()).thenReturn("default-branch-name");
+
+        BranchConfigurationFactory underTest = new BranchConfigurationFactory();
+        assertThatThrownBy(() -> underTest.createPullRequestConfiguration("key", "source", null, projectBranches))
+                .usingRecursiveComparison()
+                .isEqualTo(MessageException.of("No branch exists in Sonarqube with the name default-branch-name"));
+    }
+
+    @Test
+    void shouldThrowErrorIfAttemptingToCreatePullRequestWithTargetIfNoProjectBranchesExist() {
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(true);
 
         BranchConfigurationFactory underTest = new BranchConfigurationFactory();
-        BranchConfiguration actual = underTest.createPullRequestConfiguration("key", "source", "target", projectBranches);
+        assertThatThrownBy(() -> underTest.createPullRequestConfiguration("key", "source", "target", projectBranches))
+                .usingRecursiveComparison()
+                .isEqualTo(MessageException.of("No branch exists in Sonarqube with the name target"));
+    }
 
-        assertThat(actual).usingRecursiveComparison().isEqualTo(new CommunityBranchConfiguration("source", BranchType.PULL_REQUEST, null, "target", "key"));
+    @Test
+    void shouldThrowErrorIfAttemptingToCreatePullRequestWithTargetBranchThatDoesNotExist() {
+        ProjectBranches projectBranches = mock();
+        when(projectBranches.isEmpty()).thenReturn(false);
+
+        BranchConfigurationFactory underTest = new BranchConfigurationFactory();
+        assertThatThrownBy(() -> underTest.createPullRequestConfiguration("key", "source", "target-branch", projectBranches))
+                .usingRecursiveComparison()
+                .isEqualTo(MessageException.of("No branch exists in Sonarqube with the name target-branch"));
+    }
+
+    @Test
+    void shouldReturnPullRequestWithTargetOfDefaultBranchIfTargetNotSpecifiedAndDefaultExists() {
+        ProjectBranches projectBranches = mock();
+        when(projectBranches.isEmpty()).thenReturn(false);
+        when(projectBranches.defaultBranchName()).thenReturn("defaultBranch");
+        BranchInfo branchInfo = new BranchInfo("defaultBranch", BranchType.BRANCH, true, null);
+        when(projectBranches.get("defaultBranch")).thenReturn(branchInfo);
+
+        BranchConfigurationFactory underTest = new BranchConfigurationFactory();
+        BranchConfiguration actual = underTest.createPullRequestConfiguration("key", "source", null, projectBranches);
+
+        assertThat(actual).usingRecursiveComparison().isEqualTo(new CommunityBranchConfiguration("source", BranchType.PULL_REQUEST, "defaultBranch", "defaultBranch", "key"));
+    }
+
+    @Test
+    void shouldReturnPullRequestWithTargetOfDefaultBranchIfTargetDoesNotExistAndDefaultExists() {
+        ProjectBranches projectBranches = mock();
+        when(projectBranches.isEmpty()).thenReturn(false);
+        when(projectBranches.defaultBranchName()).thenReturn("defaultBranch");
+        BranchInfo branchInfo = new BranchInfo("defaultBranch", BranchType.BRANCH, true, null);
+        when(projectBranches.get("defaultBranch")).thenReturn(branchInfo);
+
+        BranchConfigurationFactory underTest = new BranchConfigurationFactory();
+        BranchConfiguration actual = underTest.createPullRequestConfiguration("key", "source", "missing", projectBranches);
+
+        assertThat(actual).usingRecursiveComparison().isEqualTo(new CommunityBranchConfiguration("source", BranchType.PULL_REQUEST, "defaultBranch", "missing", "key"));
     }
 
     @Test
     void shouldReturnPullRequestWithTargetOfTargetAsReferenceIfTargetBranchExists() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(false);
         BranchInfo branchInfo = new BranchInfo("target", BranchType.PULL_REQUEST, false, "target2");
         when(projectBranches.get("target")).thenReturn(branchInfo);
@@ -97,7 +150,7 @@ class BranchConfigurationFactoryTest {
 
     @Test
     void shouldThrowExceptionIfPullRequestTargetsOtherPullRequestWithoutATarget() {
-        ProjectBranches projectBranches = mock(ProjectBranches.class);
+        ProjectBranches projectBranches = mock();
         when(projectBranches.isEmpty()).thenReturn(false);
         BranchInfo branchInfo = new BranchInfo("target", BranchType.PULL_REQUEST, false, null);
         when(projectBranches.get("target")).thenReturn(branchInfo);

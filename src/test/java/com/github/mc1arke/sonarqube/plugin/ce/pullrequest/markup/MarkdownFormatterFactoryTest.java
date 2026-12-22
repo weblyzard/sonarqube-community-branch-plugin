@@ -50,6 +50,13 @@ class MarkdownFormatterFactoryTest {
     }
 
     @Test
+    void testSizedImageFormatterUsesEscapedHtml() {
+        MarkdownFormatterFactory testCase = new MarkdownFormatterFactory();
+        assertEquals("<img src=\"source?a=1&amp;b=2\" alt=\"&quot;alt&quot;\" width=\"16\" height=\"16\">",
+                testCase.imageFormatter().format(new Image("\"alt\"", "source?a=1&b=2", 16)));
+    }
+
+    @Test
     void testLinkFormatter() {
         MarkdownFormatterFactory testCase = new MarkdownFormatterFactory();
         assertEquals("[Text](http://url)", testCase.linkFormatter().format(new Link("http://url", new Text("Text"))));
@@ -96,8 +103,7 @@ class MarkdownFormatterFactoryTest {
     @Test
     void testContentTextFormatterEscapedHtml(){
         MarkdownFormatterFactory testCase = new MarkdownFormatterFactory();
-        assertEquals("&lt;p&gt; no html allowed  ", testCase.textFormatter().format(new Text("<p> no html allowed  ", true)));
-        assertEquals("&lt;p&gt; no html allowed", testCase.textFormatter().format(new Text("<p> no html allowed  ")));
+        assertEquals("&lt;p&gt; no html allowed  ", testCase.textFormatter().format(new Text("<p> no html allowed  ")));
         assertEquals("no html &lt;p&gt; allowed", testCase.textFormatter().format(new Text("no html <p> allowed")));
         assertEquals("&lt;/i&gt;no html &lt;p&gt; allowed&lt;i&gt;", testCase.textFormatter().format(new Text("</i>no html <p> allowed<i>")));
     }

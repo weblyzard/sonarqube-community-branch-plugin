@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Marvin Wichmann, Michael Clarke
+ * Copyright (C) 2020-2026 Marvin Wichmann, Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,9 +19,10 @@
 package com.github.mc1arke.sonarqube.plugin.almclient.bitbucket;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.AnnotationUploadLimit;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.BitbucketConfiguration;
+import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.BuildStatus;
+import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.CloudLink;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.CodeInsightsAnnotation;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.CodeInsightsReport;
 import com.github.mc1arke.sonarqube.plugin.almclient.bitbucket.model.DataValue;
@@ -35,8 +36,10 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import org.sonar.api.utils.log.Logger;
-import org.sonar.api.utils.log.Loggers;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +47,6 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -52,24 +54,24 @@ import static java.lang.String.format;
 
 class BitbucketCloudClient implements BitbucketClient {
 
-    private static final Logger LOGGER = Loggers.get(BitbucketCloudClient.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(BitbucketCloudClient.class);
     private static final MediaType APPLICATION_JSON_MEDIA_TYPE = MediaType.get("application/json");
     private static final String TITLE = "SonarQube";
     private static final String REPORTER = "SonarQube";
     private static final String LINK_TEXT = "Go to SonarQube";
 
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
     private final OkHttpClient okHttpClient;
     private final BitbucketConfiguration bitbucketConfiguration;
 
 
-    BitbucketCloudClient(ObjectMapper objectMapper, OkHttpClient okHttpClient, BitbucketConfiguration bitbucketConfiguration) {
-        this.objectMapper = objectMapper;
+    BitbucketCloudClient(JsonMapper jsonMapper, OkHttpClient okHttpClient, BitbucketConfiguration bitbucketConfiguration) {
+        this.jsonMapper = jsonMapper;
         this.okHttpClient = okHttpClient;
         this.bitbucketConfiguration = bitbucketConfiguration;
     }
 
-    static String negotiateBearerToken(String clientId, String clientSecret, ObjectMapper objectMapper, OkHttpClient okHttpClient) {
+    static String negotiateBearerToken(String clientId, String clientSecret, JsonMapper jsonMapper, OkHttpClient okHttpClient) {
         Request request = new Request.Builder()
                 .header("Authorization", "Basic " + Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8)))
                 .url("https://bitbucket.org/site/oauth2/access_token")
@@ -77,10 +79,9 @@ class BitbucketCloudClient implements BitbucketClient {
                 .build();
 
         try (Response response = okHttpClient.newCall(request).execute()) {
-            BitbucketCloudClient.AuthToken authToken = objectMapper.readValue(
-                    Optional.ofNullable(response.body()).orElseThrow(() -> new IllegalStateException("No response returned by Bitbucket Oauth")).string(), BitbucketCloudClient.AuthToken.class);
-            return authToken.getAccessToken();
-        } catch (IOException ex) {
+            BitbucketCloudClient.AuthToken authToken = jsonMapper.readValue(response.body().string(), BitbucketCloudClient.AuthToken.class);
+            return authToken.accessToken();
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not retrieve bearer token", ex);
         }
     }
@@ -128,12 +129,19 @@ class BitbucketCloudClient implements BitbucketClient {
         }
 
         Request req = new Request.Builder()
-                .post(RequestBody.create(objectMapper.writeValueAsString(annotations), APPLICATION_JSON_MEDIA_TYPE))
+                .post(RequestBody.create(jsonMapper.writeValueAsString(annotations), APPLICATION_JSON_MEDIA_TYPE))
                 .url(format("https://api.bitbucket.org/2.0/repositories/%s/%s/commit/%s/reports/%s/annotations", bitbucketConfiguration.getProject(), bitbucketConfiguration.getRepository(), commit, reportKey))
                 .build();
 
         LOGGER.info("Creating annotations on bitbucket cloud");
-        LOGGER.debug("Create annotations: " + objectMapper.writeValueAsString(annotations));
+        LOGGER.atDebug().setMessage("Create annotations: {}").addArgument(() -> {
+            try {
+                return jsonMapper.writeValueAsString(annotations);
+            } catch (JacksonException e) {
+                return "An error occurred whilst converting annotations to JSON: " + e.getClass().getName() + ": " + e.getMessage();
+            }
+        }).log();
+
 
         try (Response response = okHttpClient.newCall(req).execute()) {
             validate(response);
@@ -142,7 +150,7 @@ class BitbucketCloudClient implements BitbucketClient {
 
     @Override
     public DataValue createLinkDataValue(String dashboardUrl) {
-        return new DataValue.CloudLink(LINK_TEXT, dashboardUrl);
+        return new CloudLink(LINK_TEXT, dashboardUrl);
     }
 
     @Override
@@ -150,14 +158,14 @@ class BitbucketCloudClient implements BitbucketClient {
         deleteExistingReport(commit, reportKey);
 
         String targetUrl = format("https://api.bitbucket.org/2.0/repositories/%s/%s/commit/%s/reports/%s", bitbucketConfiguration.getProject(), bitbucketConfiguration.getRepository(), commit, reportKey);
-        String body = objectMapper.writeValueAsString(codeInsightReport);
+        String body = jsonMapper.writeValueAsString(codeInsightReport);
         Request req = new Request.Builder()
                 .put(RequestBody.create(body, APPLICATION_JSON_MEDIA_TYPE))
                 .url(targetUrl)
                 .build();
 
-        LOGGER.info("Create report on bitbucket cloud: " + targetUrl);
-        LOGGER.debug("Create report: " + body);
+        LOGGER.info("Create report on bitbucket cloud: {}", targetUrl);
+        LOGGER.debug("Create report: {}", body);
 
         try (Response response = okHttpClient.newCall(req).execute()) {
             validate(response);
@@ -183,11 +191,30 @@ class BitbucketCloudClient implements BitbucketClient {
         try (Response response = okHttpClient.newCall(req).execute()) {
             validate(response);
 
-            return objectMapper.reader().forType(Repository.class)
-                    .readValue(Optional.ofNullable(response.body())
-                            .orElseThrow(() -> new IllegalStateException("No response body from BitBucket"))
-                            .string());
+            return jsonMapper.reader().forType(Repository.class)
+                    .readValue(response.body().string());
+        } catch (JacksonException ex) {
+            throw new IOException("Could not parse Bitbucket Cloud response as Repository", ex);
         }
+    }
+
+    @Override
+    public void submitBuildStatus(String commitSha, BuildStatus buildStatus) throws IOException {
+        Request req = new Request.Builder()
+                .post(RequestBody.create(jsonMapper.writeValueAsString(buildStatus), APPLICATION_JSON_MEDIA_TYPE))
+                .url(format("https://api.bitbucket.org/2.0/repositories/%s/%s/commit/%s/statuses/build", bitbucketConfiguration.getProject(), bitbucketConfiguration.getRepository(), commitSha))
+                .build();
+
+        LOGGER.info("Submitting build status to bitbucket cloud");
+
+        try (Response response = okHttpClient.newCall(req).execute()) {
+            validate(response);
+        }
+    }
+
+    @Override
+    public String normaliseReportKey(String reportKey) {
+        return reportKey;
     }
 
     void deleteExistingReport(String commit, String reportKey) throws IOException {
@@ -199,33 +226,19 @@ class BitbucketCloudClient implements BitbucketClient {
         LOGGER.info("Deleting existing reports on bitbucket cloud");
 
         try (Response response = okHttpClient.newCall(req).execute()) {
-            // we dont need to validate the output here since most of the time this call will just return a 404
+            LOGGER.debug("Got status code {} when deleting existing report with key {}", response.code(), reportKey);
+            // we don't need to validate the output here since most of the time this call will just return a 404
         }
     }
 
-    void validate(Response response) {
+    void validate(Response response) throws IOException {
         if (!response.isSuccessful()) {
-            String error = Optional.ofNullable(response.body()).map(b -> {
-                try {
-                    return b.string();
-                } catch (IOException e) {
-                    throw new IllegalStateException("Could not retrieve response content", e);
-                }
-            }).orElse("Request failed but Bitbucket didn't respond with a proper error message");
-            throw new BitbucketCloudException(response.code(), error);
+            throw new BitbucketCloudException(response.code(), response.body().string());
         }
     }
 
-    private static class AuthToken {
+    private record AuthToken(@JsonProperty("access_token") String accessToken) {
 
-        private final String accessToken;
-
-        AuthToken(@JsonProperty("access_token") String accessToken) {
-            this.accessToken = accessToken;
-        }
-
-        String getAccessToken() {
-            return accessToken;
-        }
     }
+
 }

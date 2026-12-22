@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021 Michael Clarke
+ * Copyright (C) 2021-2026 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,11 +18,10 @@
  */
 package com.github.mc1arke.sonarqube.plugin.almclient.gitlab;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.mc1arke.sonarqube.plugin.almclient.LinkHeaderReader;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.Commit;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.CommitNote;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.Discussion;
+import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.DraftNote;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.MergeRequest;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.MergeRequestNote;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.PipelineStatus;
@@ -40,8 +39,10 @@ import org.apache.http.entity.ContentType;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.message.BasicNameValuePair;
 import org.apache.http.util.EntityUtils;
-import org.sonar.api.utils.log.Logger;
-import org.sonar.api.utils.log.Loggers;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -56,19 +57,19 @@ import java.util.function.Supplier;
 
 class GitlabRestClient implements GitlabClient {
 
-    private static final Logger LOGGER = Loggers.get(GitlabRestClient.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(GitlabRestClient.class);
 
     private final String baseGitlabApiUrl;
     private final String authToken;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
     private final LinkHeaderReader linkHeaderReader;
     private final Supplier<CloseableHttpClient> httpClientFactory;
 
-    GitlabRestClient(String baseGitlabApiUrl, String authToken, LinkHeaderReader linkHeaderReader, ObjectMapper objectMapper, Supplier<CloseableHttpClient> httpClientFactory) {
+    GitlabRestClient(String baseGitlabApiUrl, String authToken, LinkHeaderReader linkHeaderReader, JsonMapper jsonMapper, Supplier<CloseableHttpClient> httpClientFactory) {
         this.baseGitlabApiUrl = baseGitlabApiUrl;
         this.authToken = authToken;
         this.linkHeaderReader = linkHeaderReader;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
         this.httpClientFactory = httpClientFactory;
     }
 
@@ -96,11 +97,19 @@ class GitlabRestClient implements GitlabClient {
     public Discussion addMergeRequestDiscussion(long projectId, long mergeRequestIid, MergeRequestNote mergeRequestNote) throws IOException {
         String targetUrl = String.format("%s/projects/%s/merge_requests/%s/discussions", baseGitlabApiUrl, projectId, mergeRequestIid);
 
-        List<NameValuePair> requestContent = new ArrayList<>();
-        requestContent.add(new BasicNameValuePair("body", mergeRequestNote.getContent()));
+        List<NameValuePair> requestContent = noteFields(mergeRequestNote, "body");
 
-        if (mergeRequestNote instanceof CommitNote) {
-            CommitNote commitNote = (CommitNote) mergeRequestNote;
+        HttpPost httpPost = new HttpPost(targetUrl);
+        httpPost.addHeader("Content-type", ContentType.APPLICATION_FORM_URLENCODED.getMimeType());
+        httpPost.setEntity(new UrlEncodedFormEntity(requestContent, StandardCharsets.UTF_8));
+        return entity(httpPost, Discussion.class, httpResponse -> validateResponse(httpResponse, 201, "Discussion successfully created"));
+    }
+
+    private static List<NameValuePair> noteFields(MergeRequestNote mergeRequestNote, String contentField) {
+        List<NameValuePair> requestContent = new ArrayList<>();
+        requestContent.add(new BasicNameValuePair(contentField, mergeRequestNote.getContent()));
+
+        if (mergeRequestNote instanceof CommitNote commitNote) {
             requestContent.addAll(Arrays.asList(
                 new BasicNameValuePair("position[base_sha]", commitNote.getBaseSha()),
                 new BasicNameValuePair("position[start_sha]", commitNote.getStartSha()),
@@ -112,10 +121,35 @@ class GitlabRestClient implements GitlabClient {
             );
         }
 
-        HttpPost httpPost = new HttpPost(targetUrl);
-        httpPost.addHeader("Content-type", ContentType.APPLICATION_FORM_URLENCODED.getMimeType());
-        httpPost.setEntity(new UrlEncodedFormEntity(requestContent, StandardCharsets.UTF_8));
-        return entity(httpPost, Discussion.class, httpResponse -> validateResponse(httpResponse, 201, "Discussion successfully created"));
+        return requestContent;
+    }
+
+    @Override
+    public List<DraftNote> getMergeRequestDraftNotes(long projectId, long mergeRequestIid) throws IOException {
+        return entities(new HttpGet(draftNotesUrl(projectId, mergeRequestIid)), DraftNote.class);
+    }
+
+    @Override
+    public DraftNote addMergeRequestDraftNote(long projectId, long mergeRequestIid, MergeRequestNote note) throws IOException {
+        HttpPost request = new HttpPost(draftNotesUrl(projectId, mergeRequestIid));
+        request.setEntity(new UrlEncodedFormEntity(noteFields(note, "note"), StandardCharsets.UTF_8));
+        return entity(request, DraftNote.class, response -> validateResponse(response, 201, "Draft note created"));
+    }
+
+    @Override
+    public void deleteMergeRequestDraftNote(long projectId, long mergeRequestIid, long draftNoteId) throws IOException {
+        entity(new HttpDelete(draftNotesUrl(projectId, mergeRequestIid) + "/" + draftNoteId), null,
+                response -> validateResponse(response, 204, "Draft note deleted"));
+    }
+
+    @Override
+    public void publishMergeRequestDraftNotes(long projectId, long mergeRequestIid) throws IOException {
+        entity(new HttpPost(draftNotesUrl(projectId, mergeRequestIid) + "/bulk_publish"), null,
+                response -> validateResponse(response, 204, "Review published"));
+    }
+
+    private String draftNotesUrl(long projectId, long mergeRequestIid) {
+        return String.format("%s/projects/%s/merge_requests/%s/draft_notes", baseGitlabApiUrl, projectId, mergeRequestIid);
     }
 
     @Override
@@ -140,14 +174,6 @@ class GitlabRestClient implements GitlabClient {
     }
 
     @Override
-    public void deleteMergeRequestDiscussionNote(long projectId, long mergeRequestIid, String discussionId, long noteId) throws IOException {
-        String noteIdUrl = String.format("%s/projects/%s/merge_requests/%s/discussions/%s/notes/%s", baseGitlabApiUrl, projectId, mergeRequestIid, discussionId, noteId);
-
-        HttpDelete httpDel = new HttpDelete(noteIdUrl);
-        entity(httpDel, null, httpResponse -> validateResponse(httpResponse, 204, "Discussion note deleted"));
-    }
-
-    @Override
     public void resolveMergeRequestDiscussion(long projectId, long mergeRequestIid, String discussionId) throws IOException {
         resolveMergeRequestDiscussion(projectId, mergeRequestIid, discussionId, true);
     }
@@ -163,6 +189,14 @@ class GitlabRestClient implements GitlabClient {
 
         HttpPut httpPut = new HttpPut(discussionIdUrl);
         entity(httpPut, null);
+    }
+
+    @Override
+    public void deleteMergeRequestDiscussionNote(long projectId, long mergeRequestIid, String discussionId, long noteId) throws IOException {
+        String discussionIdUrl = String.format("%s/projects/%s/merge_requests/%s/discussions/%s/notes/%s", baseGitlabApiUrl, projectId, mergeRequestIid, discussionId, noteId);
+
+        HttpDelete httpDelete = new HttpDelete(discussionIdUrl);
+        entity(httpDelete, null, x -> validateResponse(x, 204, "Commit discussions note deleted"));
     }
 
     @Override
@@ -210,7 +244,11 @@ class GitlabRestClient implements GitlabClient {
             if (null == type) {
                 return null;
             }
-            return objectMapper.readValue(EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8), type);
+            try {
+                return jsonMapper.readValue(EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8), type);
+            } catch (JacksonException e) {
+                throw new IOException("Could not parse JSON response", e);
+            }
         }
     }
 
@@ -226,8 +264,8 @@ class GitlabRestClient implements GitlabClient {
 
             responseValidator.accept(httpResponse);
 
-            List<X> entities = new ArrayList<>(objectMapper.readValue(EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8),
-                    objectMapper.getTypeFactory().constructCollectionType(List.class, type)));
+            List<X> entities = new ArrayList<>(jsonMapper.readValue(EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8),
+                    jsonMapper.getTypeFactory().constructCollectionType(List.class, type)));
 
             Optional<String> nextURL = Optional.ofNullable(httpResponse.getFirstHeader("Link"))
                     .map(NameValuePair::getValue)
@@ -237,29 +275,30 @@ class GitlabRestClient implements GitlabClient {
             }
 
             return entities;
+        } catch (JacksonException e) {
+            throw new IOException("Could not parse JSON response", e);
         }
     }
 
     private static void validateResponse(HttpResponse httpResponse, int expectedStatus, String successLogMessage) {
         if (httpResponse.getStatusLine().getStatusCode() == expectedStatus) {
-            LOGGER.debug(Optional.ofNullable(successLogMessage).map(v -> v + System.lineSeparator()).orElse("") + httpResponse);
+            LOGGER.atDebug().setMessage(() -> Optional.ofNullable(successLogMessage).map(v -> v + System.lineSeparator()).orElse("") + httpResponse).log();
             return;
         }
-
-        String responseContent = Optional.ofNullable(httpResponse.getEntity()).map(entity -> {
-            try {
-                return EntityUtils.toString(entity, StandardCharsets.UTF_8);
-            } catch (IOException ex) {
-                LOGGER.warn("Could not decode response entity", ex);
-                return "";
-            }
-        }).orElse("");
-
-        LOGGER.error("Gitlab response status did not match expected value. Expected: " + expectedStatus
-                + System.lineSeparator()
-                + httpResponse
-                + System.lineSeparator()
-                + responseContent);
+        LOGGER.atError().setMessage("Gitlab response status did not match expected value. Expected: {}{}{}{}{}")
+                .addArgument(expectedStatus)
+                .addArgument(System::lineSeparator)
+                .addArgument(httpResponse)
+                .addArgument(System::lineSeparator)
+                .addArgument(() -> Optional.ofNullable(httpResponse.getEntity()).map(entity -> {
+                    try {
+                        return EntityUtils.toString(entity, StandardCharsets.UTF_8);
+                    } catch (IOException ex) {
+                        LOGGER.warn("Could not decode response entity", ex);
+                        return "";
+                    }
+                }).orElse(""))
+                .log();
 
         throw new IllegalStateException("An unexpected response code was returned from the Gitlab API - Expected: " + expectedStatus + ", Got: " + httpResponse.getStatusLine().getStatusCode());
 

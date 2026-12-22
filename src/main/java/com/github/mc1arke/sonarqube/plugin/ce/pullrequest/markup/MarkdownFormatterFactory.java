@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2022 Michael Clarke
+ * Copyright (C) 2019-2024 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -40,13 +40,11 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
 
     @Override
     public Formatter<Image> imageFormatter() {
-        return node -> {
-            String imgTag = String.format("![%s](%s)", node.getAltText(), node.getSource());
-            if (node.suppressLink()) {
-                imgTag = String.format("[%s](: \"%s\")", imgTag, htmlEscaper().escape(node.getAltText()));
-            }
-            return imgTag;
-        };
+        // Markdown cannot size images, so sized ones fall back to HTML, which GitHub, GitLab and Azure DevOps all accept
+        return node -> node.getSize()
+                .map(size -> String.format("<img src=\"%s\" alt=\"%s\" width=\"%d\" height=\"%d\">",
+                        htmlEscaper().escape(node.getSource()), htmlEscaper().escape(node.getAltText()), size, size))
+                .orElseGet(() -> String.format("![%s](%s)", node.getAltText(), node.getSource()));
     }
 
     @Override
@@ -57,21 +55,12 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
     @Override
     public Formatter<List> listFormatter() {
         return node -> {
-            // check valid list style
-            if (node.getStyle() != List.Style.BULLET && node.getStyle() != List.Style.NONE) {
-                throw new IllegalArgumentException("Unknown list type: " + node.getStyle());
-            }
             StringBuilder output = new StringBuilder();
             node.getChildren().forEach(i -> {
-                // "bullet" needs a prefix
                 if (node.getStyle() == List.Style.BULLET) {
-                    output.append("- ");
-                }
-                // output actual item
-                output.append(format(i));
-                // "none" needs a double trailing slash to force a visual linebreak
-                if (node.getStyle() == List.Style.NONE) {
-                    output.append("  ");
+                    output.append("- ").append(format(i));
+                } else {
+                    throw new IllegalArgumentException("Unknown list type: " + node.getStyle());
                 }
                 output.append(System.lineSeparator());
             });
@@ -92,12 +81,11 @@ public final class MarkdownFormatterFactory extends BaseFormatterFactory {
 
     @Override
     public Formatter<Text> textFormatter() {
-        return node -> {
-            String formattedText = htmlEscaper().escape(node.getContent());
-            if (!node.allowLeadingTrailingWhitespace()) {
-                formattedText = formattedText.trim();
-            }
-            return formattedText;
-        };
+        return node -> htmlEscaper().escape(node.getContent());
+    }
+
+    @Override
+    public Formatter<Bold> boldFormatter() {
+        return node -> String.format("**%s**", childContents(node));
     }
 }

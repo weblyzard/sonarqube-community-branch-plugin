@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021 Michael Clarke
+ * Copyright (C) 2021-2024 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,6 +19,7 @@
 package com.github.mc1arke.sonarqube.plugin.almclient.gitlab;
 
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.Commit;
+import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.DraftNote;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.Discussion;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.MergeRequest;
 import com.github.mc1arke.sonarqube.plugin.almclient.gitlab.model.MergeRequestNote;
@@ -30,6 +31,14 @@ import java.io.IOException;
 import java.util.List;
 
 public interface GitlabClient {
+
+    List<DraftNote> getMergeRequestDraftNotes(long projectId, long mergeRequestIid) throws IOException;
+
+    DraftNote addMergeRequestDraftNote(long projectId, long mergeRequestIid, MergeRequestNote note) throws IOException;
+
+    void deleteMergeRequestDraftNote(long projectId, long mergeRequestIid, long draftNoteId) throws IOException;
+
+    void publishMergeRequestDraftNotes(long projectId, long mergeRequestIid) throws IOException;
 
     User getCurrentUser() throws IOException;
 
@@ -45,8 +54,6 @@ public interface GitlabClient {
 
     void updateMergeRequestDiscussionNote(long projectId, long mergeRequestIid, String discussionId, long noteId, String noteContent) throws IOException;
 
-    void deleteMergeRequestDiscussionNote(long projectId, long mergeRequestIid, String discussionId, long noteId) throws IOException;
-
     void resolveMergeRequestDiscussion(long projectId, long mergeRequestIid, String discussionId) throws IOException;
 
     void unresolveMergeRequestDiscussion(long projectId, long mergeRequestIid, String discussionId) throws IOException;
@@ -54,4 +61,6 @@ public interface GitlabClient {
     void setMergeRequestPipelineStatus(long projectId, String commitRevision, PipelineStatus status) throws IOException;
 
     Project getProject(String projectSlug) throws IOException;
+
+    void deleteMergeRequestDiscussionNote(long projectId, long mergeRequestIid, String discussionId, long noteId) throws IOException;
 }

@@ -18,21 +18,30 @@
  */
 package com.github.mc1arke.sonarqube.plugin.ce.pullrequest.markup;
 
+import java.util.Optional;
+
 public final class Image extends Node {
 
     private final String altText;
     private final String source;
-    private final boolean suppressLink;
+    private final Integer size;
 
     public Image(String altText, String source) {
-        this(altText, source, false);
+        this(altText, source, null);
     }
 
-    public Image(String altText, String source, boolean suppressLink) {
+    /**
+     * @param size display width and height in pixels, e.g. to show a 2x image at its intended size
+     */
+    public Image(String altText, String source, Integer size) {
         super();
         this.altText = altText;
         this.source = source;
-        this.suppressLink = suppressLink;
+        this.size = size;
+    }
+
+    Optional<Integer> getSize() {
+        return Optional.ofNullable(size);
     }
 
     String getAltText() {
@@ -41,10 +50,6 @@ public final class Image extends Node {
 
     String getSource() {
         return source;
-    }
-
-    boolean suppressLink() {
-        return suppressLink;
     }
 
     @Override

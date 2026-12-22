@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020 Michael Clarke
+ * Copyright (C) 2020-2024 Michael Clarke
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,17 +18,16 @@
  */
 package com.github.mc1arke.sonarqube.plugin.scanner;
 
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.Test;
 import org.sonar.api.utils.MessageException;
-import org.sonar.scanner.bootstrap.ScannerWsClient;
+import org.sonar.scanner.http.service.HttpResponseException;
+import org.sonar.scanner.http.service.ServiceClient;
+import org.sonar.scanner.http.transport.HttpMethod;
+import org.sonar.scanner.http.transport.HttpResponse;
 import org.sonar.scanner.protocol.GsonHelper;
 import org.sonar.scanner.scan.branch.BranchInfo;
 import org.sonar.scanner.scan.branch.BranchType;
 import org.sonar.scanner.scan.branch.ProjectBranches;
-import org.sonarqube.ws.client.HttpException;
-import org.sonarqube.ws.client.WsResponse;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -37,45 +36,37 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/**
- * @author Michael Clarke
- */
-public class CommunityRepositoryBranchesLoaderTest {
+class CommunityRepositoryBranchesLoaderTest {
 
-    private final ScannerWsClient scannerWsClient = mock(ScannerWsClient.class);
-    private final ExpectedException expectedException = ExpectedException.none();
-
-    @Rule
-    public ExpectedException expectedException() {
-        return expectedException;
-    }
+    private final ServiceClient serviceClient = mock();
 
     @Test
-    public void testEmptyBranchesOnEmptyServerResponse() {
-        WsResponse mockResponse = mock(WsResponse.class);
-        when(scannerWsClient.call(any())).thenReturn(mockResponse);
+    void shouldReturnEmptyBranchesOnEmptyServerResponse() {
+        HttpResponse mockResponse = mock();
+        when(serviceClient.getOrFail(anyString())).thenReturn(mockResponse);
 
         StringReader stringReader = new StringReader(
                 GsonHelper.create().toJson(new CommunityProjectBranchesLoader.BranchesResponse(new ArrayList<>())));
-        when(mockResponse.contentReader()).thenReturn(stringReader);
+        when(mockResponse.bodyReader()).thenReturn(stringReader);
 
-        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(scannerWsClient);
+        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(serviceClient);
         ProjectBranches response = testCase.load("projectKey");
-        assertTrue(response.isEmpty());
+        assertThat(response.isEmpty()).isTrue();
+        verify(serviceClient).getOrFail("/api/project_branches/list?project=projectKey");
+        verify(mockResponse).close();
     }
 
     @Test
-    public void testAllBranchesFromNonEmptyServerResponse() {
-        WsResponse mockResponse = mock(WsResponse.class);
-        when(scannerWsClient.call(any())).thenReturn(mockResponse);
+    void shouldReturnAllBranchesFromNonEmptyServerResponse() {
+        HttpResponse mockResponse = mock();
+        when(serviceClient.getOrFail(anyString())).thenReturn(mockResponse);
 
         List<BranchInfo> infos = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -84,70 +75,61 @@ public class CommunityRepositoryBranchesLoaderTest {
 
         StringReader stringReader = new StringReader(
                 GsonHelper.create().toJson(new CommunityProjectBranchesLoader.BranchesResponse(infos)));
-        when(mockResponse.contentReader()).thenReturn(stringReader);
+        when(mockResponse.bodyReader()).thenReturn(stringReader);
 
-        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(scannerWsClient);
+        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(serviceClient);
         ProjectBranches response = testCase.load("key");
-        assertFalse(response.isEmpty());
+        assertThat(response.isEmpty()).isFalse();
         for (BranchInfo info : infos) {
             BranchInfo responseInfo = response.get(info.name());
-            assertNotNull(responseInfo);
-            assertEquals(info.branchTargetName(), responseInfo.branchTargetName());
-            assertEquals(info.isMain(), responseInfo.isMain());
-            assertEquals(info.name(), responseInfo.name());
-            assertEquals(info.type(), responseInfo.type());
+            assertThat(responseInfo).isNotNull();
+            assertThat(responseInfo.branchTargetName()).isEqualTo(info.branchTargetName());
+            assertThat(responseInfo.isMain()).isEqualTo(info.isMain());
+            assertThat(responseInfo.name()).isEqualTo(info.name());
+            assertThat(responseInfo.type()).isEqualTo(info.type());
         }
     }
 
     @Test
-    public void testMessageExceptionOnIOException() {
-        WsResponse mockResponse = mock(WsResponse.class);
-        when(scannerWsClient.call(any())).thenReturn(mockResponse);
+    void shouldThrowMessageExceptionOnIOException() {
+        HttpResponse mockResponse = mock();
+        when(serviceClient.getOrFail(anyString())).thenReturn(mockResponse);
 
         Reader mockReader = new BufferedReader(new StringReader(
                 GsonHelper.create().toJson(new CommunityProjectBranchesLoader.BranchesResponse(new ArrayList<>())))) {
+            @Override
             public void close() throws IOException {
                 throw new IOException("Dummy IO Exception");
             }
         };
-        when(mockResponse.contentReader()).thenReturn(mockReader);
+        when(mockResponse.bodyReader()).thenReturn(mockReader);
 
-        expectedException.expectMessage("Could not load branches from server");
-        expectedException.expect(MessageException.class);
-
-        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(scannerWsClient);
-        testCase.load("project");
-
-
+        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(serviceClient);
+        assertThatThrownBy(() -> testCase.load("project"))
+            .isInstanceOf(MessageException.class)
+            .hasMessage("Could not load branches from server")
+            .hasCause(new IOException("Dummy IO Exception"));
     }
 
 
     @Test
-    public void testErrorOnNon404HttpResponse() {
-        WsResponse mockResponse = mock(WsResponse.class);
-        when(scannerWsClient.call(any())).thenReturn(mockResponse);
+    void shouldThrowExceptionOnNon404HttpResponse() {
+        HttpResponseException httpResponseException = new HttpResponseException(HttpMethod.GET, "url", 500, null, "content");
+        when(serviceClient.getOrFail(anyString())).thenThrow(httpResponseException);
 
-        Reader mockReader = new BufferedReader(new StringReader(
-                GsonHelper.create().toJson(new CommunityProjectBranchesLoader.BranchesResponse(new ArrayList<>())))) {
-            public void close() {
-                throw new HttpException("url", 12, "content");
-            }
-        };
-        when(mockResponse.contentReader()).thenReturn(mockReader);
-
-        expectedException.expectMessage("Could not load branches from server");
-        expectedException.expect(MessageException.class);
-
-        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(scannerWsClient);
-        testCase.load("project");
+        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(serviceClient);
+        assertThatThrownBy(() -> testCase.load("project"))
+            .isInstanceOf(MessageException.class)
+            .hasMessage("Could not load branches from server")
+            .hasCause(httpResponseException);
     }
 
 
     @Test
-    public void testEmptyListOn404HttpResponse() {
-        when(scannerWsClient.call(any())).thenThrow(new HttpException("url", 404, "content"));
+    void shouldReturnEmptyListOn404HttpResponse() {
+        when(serviceClient.getOrFail(anyString())).thenThrow(new HttpResponseException(HttpMethod.GET, "url", 404, null, "content"));
 
-        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(scannerWsClient);
-        assertTrue(testCase.load("project").isEmpty());
+        CommunityProjectBranchesLoader testCase = new CommunityProjectBranchesLoader(serviceClient);
+        assertThat(testCase.load("project").isEmpty()).isTrue();
     }
 }
